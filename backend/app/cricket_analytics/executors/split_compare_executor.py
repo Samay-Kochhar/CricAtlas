@@ -81,6 +81,9 @@ def build_split_compare_query(plan: CricketQueryPlan) -> SplitCompareBuild:
     minimum_sample = _minimum_sample(plan)
     limit = plan.limit or 10
     is_named_comparison = plan.entity in plan.filters
+    per_category = plan.question_subject == "split_leaders"
+    if per_category and (plan.split_by, plan.entity, plan.metric) != ("match_lighting", "batter", "runs_scored"):
+        raise ValueError(unsupported_reason(plan))
 
     where_clauses = ["1 = 1"]
     filter_params: list[Any] = []
@@ -103,9 +106,9 @@ def build_split_compare_query(plan: CricketQueryPlan) -> SplitCompareBuild:
         )
     )
     params = [*split_params, *filter_params]
-    if not is_named_comparison:
+    if not is_named_comparison and not per_category:
         params.extend([minimum_sample, minimum_sample])
-    params.append(limit)
+    minimum_sample = minimum_sample if not per_category or plan.minimum_sample_explicit else 0
 
     batting, ball_context = batting_query_scope(plan)
     relation = batting_relation_sql() if batting else "analytics.deliveries_v1"
@@ -126,6 +129,7 @@ def build_split_compare_query(plan: CricketQueryPlan) -> SplitCompareBuild:
                 {entity_expression} AS entity,
                 {split_case} AS split_value,
                 p_match,
+                {"TRY_CAST(date AS DATE) AS match_date," if per_category else ""}
                 inns,
                 team_bat,
                 CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 THEN 1 ELSE 0 END AS balls_faced,
@@ -145,6 +149,7 @@ def build_split_compare_query(plan: CricketQueryPlan) -> SplitCompareBuild:
               SELECT
                 entity,
                 split_value,
+                {"MIN(match_date) AS first_match, MAX(match_date) AS last_match," if per_category else ""}
                 COUNT(DISTINCT p_match) AS matches,
                 COUNT(DISTINCT CAST(p_match AS VARCHAR) || ':' || CAST(inns AS VARCHAR) || ':' || CAST(team_bat AS VARCHAR)) AS innings,
                 SUM(balls_faced) AS balls_faced,
@@ -161,7 +166,34 @@ def build_split_compare_query(plan: CricketQueryPlan) -> SplitCompareBuild:
               FROM bucketed
               WHERE split_value IN ('{split_a}', '{split_b}')
               GROUP BY entity, split_value
-            ),
+            )
+            """
+    if per_category:
+        eligibility = []
+        if plan.minimum_sample_explicit and plan.minimum_sample:
+            for field, column in (
+                ("balls", "balls_faced"), ("legal_balls", "legal_balls"),
+                ("innings", "innings"), ("matches", "matches"),
+            ):
+                threshold = getattr(plan.minimum_sample, field)
+                if threshold is not None:
+                    eligibility.append(f"{column} >= ?")
+                    params.append(threshold)
+        eligible_sql = " AND ".join(["metric_value IS NOT NULL", *eligibility])
+        sql += f"""
+            SELECT split_value, entity AS {entity_alias}, metric_value, sample_size, matches,
+                MIN(first_match) OVER () AS first_match, MAX(last_match) OVER () AS last_match
+            FROM split_rows
+            WHERE {eligible_sql}
+            QUALIFY RANK() OVER (PARTITION BY split_value ORDER BY metric_value DESC) <= ?
+            ORDER BY CASE WHEN split_value = '{split_a}' THEN 0 ELSE 1 END,
+                     metric_value DESC, entity ASC
+            """
+        columns = ["split_value", entity_alias, "metric_value", "sample_size", "matches", "first_match", "last_match"]
+        params.append(limit)
+    else:
+        params.append(limit)
+        sql += f""",
             pivoted AS (
               SELECT
                 entity AS {entity_alias},
@@ -185,22 +217,15 @@ def build_split_compare_query(plan: CricketQueryPlan) -> SplitCompareBuild:
             ORDER BY rank_value DESC, {sample_a_column} + {sample_b_column} DESC
             LIMIT ?
             """
-    columns = [
-        entity_alias,
-        value_a_column,
-        value_b_column,
-        "difference",
-        sample_a_column,
-        sample_b_column,
-        "rank_value",
-    ]
+        columns = [entity_alias, value_a_column, value_b_column, "difference",
+                   sample_a_column, sample_b_column, "rank_value"]
     return SplitCompareBuild(
         query=QueryBuildResult(
             sql=_clean_sql(sql),
             params=params,
             columns=columns,
-            metric_column="difference",
-            sample_columns=[sample_a_column, sample_b_column],
+            metric_column="metric_value" if per_category else "difference",
+            sample_columns=["sample_size"] if per_category else [sample_a_column, sample_b_column],
             description=f"Semantic V2 split comparison over {plan.split_by}: {split_a_label} versus {split_b_label}",
         ),
         value_a_column=value_a_column,

@@ -444,3 +444,22 @@ def test_existing_split_answers_are_unchanged(repository) -> None:
     assert "Powerplay 3.96" in response.summaries[0].body
     assert all(table.title != "Recorded match-lighting evidence" for table in response.tables)
     assert all(note.title != "Match lighting" for note in response.evidence_notes)
+
+
+def test_most_runs_ranks_batters_in_each_lighting_category(repository, db) -> None:
+    chat, _ = _chat(repository)
+    response = chat.reply("Who scored the most runs in day versus night games?", history=[]).query_response
+    independently_ranked = db.execute(
+        """WITH totals AS (
+               SELECT daynight, bat, SUM(CAST(batruns AS INTEGER)) AS runs
+               FROM analytics.deliveries_v1 WHERE daynight IN ('day match', 'day/night match')
+               GROUP BY daynight, bat
+           ) SELECT daynight, bat, runs FROM totals
+           QUALIFY RANK() OVER (PARTITION BY daynight ORDER BY runs DESC) = 1
+           ORDER BY daynight"""
+    ).fetchall()
+    assert [tuple(row[:3]) for row in response.tables[0].rows] == independently_ranked == [
+        ("day match", "Paul Stirling", 4820), ("day/night match", "Virat Kohli", 10800)
+    ]
+    assert "2005-01-10 to 2025-02-12" in response.summaries[0].body
+    assert any("Pure 'night match' is a separate" in note.detail for note in response.evidence_notes)

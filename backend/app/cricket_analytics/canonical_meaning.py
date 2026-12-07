@@ -115,7 +115,7 @@ class CanonicalCricketMeaning(BaseModel):
         | None
     ) = None
     compare_values: list[str] = Field(default_factory=list)
-    split_intent: Literal["descriptive", "ranking"] | None = None
+    split_intent: Literal["descriptive", "ranking", "leaders"] | None = None
     split_direction: Literal["absolute", "increase", "decrease"] | None = None
 
 
@@ -2573,7 +2573,7 @@ def _over_range(lowered: str) -> list[int] | None:
     return None
 
 
-def _ranking_limit(lowered: str) -> int:
+def _ranking_limit(lowered: str, *, default: int = 10) -> int:
     number = r"\d{1,2}|" + "|".join(_NUMBER_WORDS)
     patterns = (
         rf"\b(?:top|bottom|leading|highest|lowest|best|worst|fastest|slowest|give|list)\s+(?:the\s+)?({number})\b",
@@ -2585,7 +2585,7 @@ def _ranking_limit(lowered: str) -> int:
         if match:
             raw = match.group(1)
             return max(1, min(int(raw) if raw.isdigit() else _NUMBER_WORDS[raw], 50))
-    return 10
+    return default
 
 
 def _explicit_sample(lowered: str, metric: str) -> MinimumSampleSpec | None:

@@ -58,13 +58,22 @@ def resolve_split(
     if split is None:
         return None
     split_by, compare_values = split
-    if not _has_split_intent(text, split_by, compare_values):
+    lighting_leaders = (
+        split_by == "match_lighting"
+        and bool(re.search(r"\b(?:most runs|highest run[- ]scorers?|top run[- ]scorers?)\b", text))
+        and not re.search(r"\b(?:difference|gap|more runs|fewer runs)\b", text)
+    )
+    if not lighting_leaders and not _has_split_intent(text, split_by, compare_values):
         return None
 
     player = players[0] if players else _state_player(state, resolver.available_players)
     subject = _explicit_subject(text)
     role_hint = resolver.player_roles.primary_role(player)
     metric, metric_role = _split_metric_and_role(text, player, role_hint, subject)
+    if lighting_leaders and not player and subject in (None, "batter"):
+        metric, metric_role = "runs_scored", "batter"
+    else:
+        lighting_leaders = False
     if subject is None:
         subject = cast(Subject, metric_role) if metric_role else None
     if subject is None and player:
@@ -115,11 +124,12 @@ def resolve_split(
         sample_text = re.sub(r"\bafter (?:facing )?20 balls?\b", "", sample_text)
     sample = _explicit_sample(sample_text, metric)
     sample_is_explicit = sample is not None
-    if sample is None:
+    if sample is None and not lighting_leaders:
         defaults = _minimum_sample_defaults(metric, role, filters)
         sample = MinimumSampleSpec(**defaults) if defaults else None
 
     ranking = player is None
+    limit = _ranking_limit(text, default=1 if lighting_leaders else 10) if ranking else 10
     return MeaningResolution(
         status=MeaningStatus.resolved,
         candidate_sources=["deterministic"],
@@ -132,9 +142,9 @@ def resolve_split(
             group_by=[subject],
             split_by=split_by,
             compare_values=compare_values,
-            split_intent="ranking" if ranking else "descriptive",
+            split_intent="leaders" if lighting_leaders else "ranking" if ranking else "descriptive",
             split_direction=split_direction,
-            limit=_ranking_limit(text) if ranking else 10,
+            limit=limit,
             sort_direction=cast(
                 Literal["asc", "desc"],
                 _default_sort(metric, role, filters),
@@ -169,7 +179,8 @@ def compile_split_meaning(meaning: CanonicalCricketMeaning) -> CricketQueryPlan:
         limit=meaning.limit,
         minimum_sample=meaning.minimum_sample,
         minimum_sample_explicit=meaning.minimum_sample_explicit,
-        question_subject=f"split_{meaning.split_intent}_{meaning.split_direction}",
+        question_subject=("split_leaders" if meaning.split_intent == "leaders"
+                          else f"split_{meaning.split_intent}_{meaning.split_direction}"),
         explanation_intent="canonical cricket meaning",
         confidence=1.0,
     )

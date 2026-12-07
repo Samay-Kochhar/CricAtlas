@@ -31,7 +31,7 @@ from backend.app.cricket_analytics.query_builders.aggregate_builder import (
 )
 from backend.app.cricket_analytics.schemas import CricketQueryPlan, SortSpec
 from backend.app.db.repository import AnalyticsRepository
-from tests.backend.test_issue_41_required_run_rate import _chat
+from tests.backend.test_issue_41_required_run_rate import _chat, before_rate
 
 TRACER = "Who scored most runs in successful ODI chases?"
 
@@ -395,7 +395,7 @@ def test_sql_is_registered_and_parameterised(db) -> None:
         (
             "Most runs in successful chases when required rate was above 8",
             {"required_run_rate": {"operator": "gt", "value": 8}},
-            "TRY_CAST(inns_rrr AS DOUBLE) > 8 AND TRY_CAST(inns_balls_rem AS DOUBLE) > 0",
+            before_rate("> 8"),
             [],
         ),
     ],
@@ -738,7 +738,7 @@ def test_validator_rejects_plans_that_drop_change_or_keep_a_removed_condition() 
 # --- compatibility ------------------------------------------------------------------
 
 
-def test_existing_questions_are_unchanged(repository) -> None:
+def test_existing_questions_keep_their_intent(repository) -> None:
     chat, _ = _chat(repository)
     toss = chat.reply("Who won the toss in the 2019 World Cup final?", history=[]).query_response
     assert _plan(toss)["operation"] == "match_fact"
@@ -748,4 +748,4 @@ def test_existing_questions_are_unchanged(repository) -> None:
     assert "successful" not in chasing.summaries[0].body
     assert all(note.title != "Successful chase condition" for note in chasing.evidence_notes)
     rohit = chat.reply("Rohit's strike rate when required rate was above 8?", history=[]).query_response
-    assert _rows(rohit)[0]["Batting Strike Rate"] == 118.79
+    assert _rows(rohit)[0]["Batting Strike Rate"] == 126.1

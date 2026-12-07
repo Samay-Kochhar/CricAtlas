@@ -33,6 +33,16 @@ from backend.app.services.gemini_client import GeminiStructuredResult
 
 TRACER = "Rohit's strike rate when required rate was above 8?"
 
+# Use the end-of-delivery score to reconstruct the score at the start of the ball.
+_BEFORE_BALLS = "(CAST(inns_balls_rem AS INTEGER) + CASE WHEN wide = '0' AND noball = '0' THEN 1 ELSE 0 END)"
+_BEFORE_RUNS = "(CAST(target AS INTEGER) - (CAST(inns_runs AS INTEGER) - CAST(score AS INTEGER)))"
+_BEFORE_KNOWN = f"inns = '2' AND {_BEFORE_BALLS} > 0 AND {_BEFORE_RUNS} > 0"
+
+
+def before_rate(comparison: str) -> str:
+    return f"({_BEFORE_KNOWN} AND 6.0 * {_BEFORE_RUNS} / NULLIF({_BEFORE_BALLS}, 0) {comparison})"
+
+
 # The saved production Flash extraction for the tracer (priority-8 capture): the
 # threshold arrives as the string ">8" with no structured operator.
 SAVED_TRACER_EXTRACTION = {
@@ -173,7 +183,7 @@ def _plan(filters: dict[str, object], metric: str = "batting_strike_rate", entit
 # --- tracer ---------------------------------------------------------------------
 
 
-def test_tracer_returns_118_79_from_354_runs_and_298_balls_from_saved_extraction(repository, db) -> None:
+def test_tracer_uses_pre_delivery_rate_with_saved_extraction(repository, db) -> None:
     chat, client = _chat(repository, SAVED_TRACER_EXTRACTION)
     reply = chat.reply(TRACER, history=[])
 
@@ -182,10 +192,10 @@ def test_tracer_returns_118_79_from_354_runs_and_298_balls_from_saved_extraction
     assert reply.mode == "analysis"
     assert response.status.value == "supported"
     row = _row(response)
-    assert row["Batting Strike Rate"] == 118.79
-    assert row["Runs Scored"] == 354
-    assert row["Balls Faced"] == 298
-    assert _independent(db, "TRY_CAST(inns_rrr AS DOUBLE) > 8") == (354, 298)
+    assert row["Batting Strike Rate"] == 126.1
+    assert row["Runs Scored"] == 372
+    assert row["Balls Faced"] == 295
+    assert _independent(db, before_rate("> 8")) == (372, 295)
     assert "required run rate above 8" in response.summaries[0].body
 
     trace = _trace(response)
@@ -198,8 +208,9 @@ def test_tracer_returns_118_79_from_354_runs_and_298_balls_from_saved_extraction
         "required_run_rate": {"operator": "gt", "value": 8},
     }
     query = response.evidence_queries[0]
-    assert "TRY_CAST(inns_rrr AS DOUBLE) > ?" in query.sql
-    assert "TRY_CAST(inns_balls_rem AS DOUBLE) > 0" in query.sql
+    assert "TRY_CAST(inns_rrr AS DOUBLE)" not in query.sql
+    assert "TRY_CAST(target AS INTEGER) > 0" in query.sql
+    assert "TRY_CAST(inns_balls_rem AS INTEGER)" in query.sql
     assert 8.0 in query.parameters
 
 
@@ -230,7 +241,7 @@ def test_tracer_without_a_model_uses_the_same_registered_predicate(repository, d
     response = chat.reply(TRACER, history=[]).query_response
 
     row = _row(response)
-    assert (row["Batting Strike Rate"], row["Runs Scored"], row["Balls Faced"]) == (118.79, 354, 298)
+    assert (row["Batting Strike Rate"], row["Runs Scored"], row["Balls Faced"]) == (126.1, 372, 295)
     assert _trace(response)["normalized_plan"]["filters"]["required_run_rate"] == {
         "operator": "gt",
         "value": 8,
@@ -277,7 +288,7 @@ def test_inns_rrr_is_the_state_after_the_recorded_delivery(db) -> None:
 
 def test_required_run_rate_is_a_registered_filter_not_an_arbitrary_expression() -> None:
     assert set(MATCH_STATE_FIELDS) == {"required_run_rate"}
-    assert REQUIRED_RUN_RATE.column == "inns_rrr"
+    assert REQUIRED_RUN_RATE.column == "target"
     for metric in ("batting_strike_rate", "runs_scored", "economy_rate", "dismissals"):
         assert "required_run_rate" in get_metric(metric).allowed_filters
     assert "required_run_rate" not in get_metric("batting_strike_rate").allowed_groupings
@@ -326,24 +337,24 @@ def test_gt_and_gte_stay_distinct_meanings_predicates_and_answers(repository, db
     assert strict.filters["required_run_rate"] == {"operator": "gt", "value": 8}
     assert inclusive.filters["required_run_rate"] == {"operator": "gte", "value": 8}
 
-    assert "TRY_CAST(inns_rrr AS DOUBLE) > ?" in build_aggregate_query(_plan(strict.filters)).sql
-    assert "TRY_CAST(inns_rrr AS DOUBLE) >= ?" in build_aggregate_query(_plan(inclusive.filters)).sql
+    assert " > ?" in build_aggregate_query(_plan(strict.filters)).sql
+    assert " >= ?" in build_aggregate_query(_plan(inclusive.filters)).sql
 
     chat, _ = _chat(repository)
     row = _row(chat.reply("Rohit's strike rate when required rate was at least 8", history=[]).query_response)
-    assert (row["Runs Scored"], row["Balls Faced"], row["Batting Strike Rate"]) == (354, 301, 117.61)
-    assert _independent(db, "TRY_CAST(inns_rrr AS DOUBLE) >= 8") == (354, 301)
+    assert (row["Runs Scored"], row["Balls Faced"], row["Batting Strike Rate"]) == (375, 302, 124.17)
+    assert _independent(db, before_rate(">= 8")) == (375, 302)
 
 
 @pytest.mark.parametrize(
     ("question", "condition", "params", "expected_rate"),
     [
-        ("Rohit's strike rate when the RRR was above 8.5", "TRY_CAST(inns_rrr AS DOUBLE) > ?", [8.5], 121.47),
+        ("Rohit's strike rate when the RRR was above 8.5", before_rate("> ?"), [8.5], 145.36),
         (
             "Rohit's strike rate when the required rate was between 6 and 8",
-            "TRY_CAST(inns_rrr AS DOUBLE) BETWEEN ? AND ?",
+            before_rate("BETWEEN ? AND ?"),
             [6, 8],
-            89.06,
+            93.42,
         ),
     ],
 )
@@ -462,20 +473,15 @@ def test_unavailable_required_rate_is_excluded_never_zero(repository, db) -> Non
     response = chat.reply("Rohit's strike rate when RRR was below 4", history=[]).query_response
     row = _row(response)
 
-    available = "TRY_CAST(inns_rrr AS DOUBLE) IS NOT NULL AND TRY_CAST(inns_balls_rem AS DOUBLE) > 0"
     assert (row["Runs Scored"], row["Balls Faced"]) == _independent(
-        db, available + " AND TRY_CAST(inns_rrr AS DOUBLE) < 4"
-    ) == (1441, 1474)
-    # The stored 0 on a ball with no balls remaining is not a real required rate.
-    assert _independent(db, "TRY_CAST(inns_rrr AS DOUBLE) < 4")[1] == 1475
-
+        db, before_rate("< 4")
+    ) == (1347, 1463)
     note = _note(response)
     assert "never treated as zero" in note
-    assert "recorded after each delivery" in note
-    first_innings = _independent(db, "inns = '1'")[1]
-    no_balls_left = _independent(db, "inns = '2' AND TRY_CAST(inns_balls_rem AS DOUBLE) <= 0")[1]
-    assert f"{first_innings + no_balls_left:,} had no recorded required run rate" in note
-    assert "1,474 met the condition" in note
+    assert "calculated before each delivery" in note
+    unavailable = _independent(db, f"NOT COALESCE(({_BEFORE_KNOWN}), FALSE)")[1]
+    assert f"{unavailable:,} had no available required run rate" in note
+    assert "1,463 met the condition" in note
 
 
 def test_malformed_or_unregistered_predicates_never_compile() -> None:
@@ -540,7 +546,7 @@ def test_a_model_that_omits_the_condition_cannot_drop_it(resolver) -> None:
 
 def test_predicate_composes_with_phase_opposition_year_and_venue(repository, db) -> None:
     chat, _ = _chat(repository)
-    rrr = "TRY_CAST(inns_rrr AS DOUBLE) > 8 AND TRY_CAST(inns_balls_rem AS DOUBLE) > 0"
+    rrr = before_rate("> 8")
 
     death = _row(chat.reply("Rohit's strike rate in the death overs when required rate above 8", history=[]).query_response)
     assert (death["Runs Scored"], death["Balls Faced"]) == _independent(
@@ -573,15 +579,15 @@ def test_predicate_applies_to_bowlers_rankings_and_comparisons(repository, db) -
     runs, legal = db.execute(
         "SELECT SUM(CAST(bowlruns AS INTEGER)), SUM(CASE WHEN wide = '0' AND noball = '0' THEN 1 ELSE 0 END) "
         "FROM analytics.deliveries_v1 WHERE bowl = 'Jasprit Bumrah' "
-        "AND TRY_CAST(inns_rrr AS DOUBLE) > 8 AND TRY_CAST(inns_balls_rem AS DOUBLE) > 0"
+        "AND " + before_rate("> 8")
     ).fetchone()
     assert (economy["Runs Conceded"], economy["Legal Balls"]) == (runs, legal)
 
     ranking = chat.reply("Who scored the most runs when the RRR was above 10?", history=[]).query_response
     leader, leader_runs = db.execute(
         "SELECT bat, SUM(CASE WHEN ballfaced = '1' THEN CAST(batruns AS INTEGER) ELSE 0 END) AS r "
-        "FROM analytics.deliveries_v1 WHERE TRY_CAST(inns_rrr AS DOUBLE) > 10 "
-        "AND TRY_CAST(inns_balls_rem AS DOUBLE) > 0 GROUP BY bat ORDER BY r DESC LIMIT 1"
+        "FROM analytics.deliveries_v1 WHERE " + before_rate("> 10")
+        + " GROUP BY bat ORDER BY r DESC LIMIT 1"
     ).fetchone()
     top = _row(ranking)
     assert (top["Batter"], top["Runs Scored"]) == (leader, leader_runs)
@@ -590,14 +596,14 @@ def test_predicate_applies_to_bowlers_rankings_and_comparisons(repository, db) -
         "Compare Rohit and Kohli's strike rate when the required rate was above 8", history=[]
     ).query_response
     rates = {row[0]: row[1] for row in compare.tables[0].rows}
-    assert rates["Rohit Sharma"] == 118.79
-    kohli_runs, kohli_balls = _independent(db, "TRY_CAST(inns_rrr AS DOUBLE) > 8", batter="Virat Kohli")
+    assert rates["Rohit Sharma"] == 126.1
+    kohli_runs, kohli_balls = _independent(db, before_rate("> 8"), batter="Virat Kohli")
     assert rates["Virat Kohli"] == round(kohli_runs * 100 / kohli_balls, 2)
 
 
 def test_predicate_applies_inside_matchups_and_splits(repository, db) -> None:
     chat, _ = _chat(repository)
-    rrr = "TRY_CAST(inns_rrr AS DOUBLE) > 7 AND TRY_CAST(inns_balls_rem AS DOUBLE) > 0"
+    rrr = before_rate("> 7")
     matchup = chat.reply("Kohli strike rate vs Starc when required rate above 7", history=[]).query_response
     row = _row(matchup)
     runs, balls = _independent(db, rrr, batter="Virat Kohli", extra=" AND bowl = 'Mitchell Starc'")
@@ -628,7 +634,7 @@ def test_follow_ups_replace_tighten_and_remove_the_threshold(repository, db) -> 
     assert plan["metric"] == "batting_strike_rate"
     assert plan["filters"] == {"batter": "Rohit Sharma", "required_run_rate": {"operator": "gt", "value": 10}}
     row = _row(replaced.query_response)
-    assert (row["Runs Scored"], row["Balls Faced"]) == _independent(db, "TRY_CAST(inns_rrr AS DOUBLE) > 10")
+    assert (row["Runs Scored"], row["Balls Faced"]) == _independent(db, before_rate("> 10"))
 
     tightened = follow_chat.reply("And at least 9?", history=[], conversation_state=replaced.conversation_state)
     plan = _trace(tightened.query_response)["normalized_plan"]
@@ -689,3 +695,41 @@ def test_unregistered_follow_up_condition_is_not_silently_ignored(repository) ->
 def test_questions_without_a_match_state_condition_are_untouched(question) -> None:
     assert match_state_mentions(question) == []
     assert strip_match_state_phrases(question) == question.lower()
+
+
+def test_bumrah_death_economy_uses_conditions_before_each_delivery(repository, db) -> None:
+    chat, _ = _chat(repository)
+    response = chat.reply(
+        "What was Bumrah's economy in ODI overs 41–50 when the required rate was above 8?", history=[]
+    ).query_response
+    assert _row(response) == {
+        "Bowler": "Jasprit Bumrah", "Economy Rate": 6.60,
+        "Runs Conceded": 199, "Legal Balls": 181, "Matches": 13,
+    }
+    assert db.execute(
+        "SELECT sum(CAST(bowlruns AS INTEGER)) FROM analytics.deliveries_v1 "
+        "WHERE bowl = 'Jasprit Bumrah' AND CAST(over AS INTEGER) BETWEEN 41 AND 50 "
+        "AND CAST(inns_rrr AS DOUBLE) > 8"
+    ).fetchone() == (184,)
+
+
+def test_pre_ball_rate_with_revised_target_illegal_balls_and_last_ball() -> None:
+    with duckdb.connect() as conn:
+        rates = conn.execute(f"""
+            SELECT label, CASE WHEN {REQUIRED_RUN_RATE.availability_sql}
+                               THEN {REQUIRED_RUN_RATE.value_sql} END
+            FROM (VALUES
+                ('wide in shortened chase', 2, 101, 98, 1, 3, 1, 0),
+                ('no-ball in shortened chase', 2, 101, 98, 1, 3, 0, 1),
+                ('winning boundary', 2, 101, 104, 4, 0, 0, 0),
+                ('tie on last legal ball', 2, 101, 100, 1, 0, 0, 0),
+                ('unknown target', 2, NULL, 97, 0, 3, 0, 0),
+                ('unknown ball allowance', 2, 101, 97, 0, NULL, 0, 0),
+                ('first innings', 1, NULL, 97, 0, 3, 0, 0)
+            ) AS d(label, inns, target, inns_runs, score, inns_balls_rem, wide, noball)
+        """).fetchall()
+    assert rates == [
+        ('wide in shortened chase', 8.0), ('no-ball in shortened chase', 8.0),
+        ('winning boundary', 6.0), ('tie on last legal ball', 12.0),
+        ('unknown target', None), ('unknown ball allowance', None), ('first innings', None),
+    ]
