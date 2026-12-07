@@ -22,6 +22,7 @@ jobs:
         run: >-
           pytest -q
           tests/ingestion/test_bootstrap_data.py
+          tests/ingestion/test_nightly_refresh.py
           tests/ingestion/test_profile_dataset.py
           tests/backend/test_answer_composer.py
           tests/backend/test_player_resolution.py

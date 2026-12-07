@@ -42,7 +42,7 @@ def _one(conn: duckdb.DuckDBPyConnection, sql: str):
     return conn.execute(sql).fetchone()
 
 
-def _checks(conn: duckdb.DuckDBPyConnection) -> list[Check]:
+def _checks(conn: duckdb.DuckDBPyConnection, build: Path, sources: Path) -> list[Check]:
     checks: list[Check] = []
 
     def add(family, name, expected, actual, passed, hard=True):
@@ -57,13 +57,13 @@ def _checks(conn: duckdb.DuckDBPyConnection) -> list[Check]:
     add("Integrity", "Every delivery belongs to a match", "0 orphans", orphans, orphans == 0)
     empty = _one(conn, "SELECT count(*) FROM analytics.matches WHERE match_id NOT IN (SELECT DISTINCT match_id FROM analytics.deliveries)")[0]
     add("Integrity", "Every match has deliveries", "0 empty matches", empty, empty == 0)
-    src_cs = _one(conn, f"SELECT count(*) FROM '{BUILD / 'cs_deliveries.parquet'}'")[0]
+    src_cs = _one(conn, f"SELECT count(*) FROM '{build / 'cs_deliveries.parquet'}'")[0]
     pub_cs = _one(conn, "SELECT count(*) FROM analytics.deliveries WHERE score_source = 'cricsheet'")[0]
     add("Integrity", "Every Cricsheet delivery published once", f"{src_cs:,}", f"{pub_cs:,}", src_cs == pub_cs)
     diff = _one(
         conn,
         f"""
-        WITH s AS (SELECT match_id, innings_no, sum(runs_total) r, sum(wicket_count) w FROM '{BUILD / 'cs_deliveries.parquet'}' GROUP BY ALL),
+        WITH s AS (SELECT match_id, innings_no, sum(runs_total) r, sum(wicket_count) w FROM '{build / 'cs_deliveries.parquet'}' GROUP BY ALL),
              p AS (SELECT match_id, innings_no, sum(runs_total) r FROM analytics.deliveries WHERE score_source = 'cricsheet' GROUP BY ALL)
         SELECT count(*) FROM s FULL JOIN p USING (match_id, innings_no) WHERE s.r IS DISTINCT FROM p.r
         """,
@@ -83,7 +83,7 @@ def _checks(conn: duckdb.DuckDBPyConnection) -> list[Check]:
     # --- Independent cross-check against TigZig -----------------------------
     # TigZig (tigzig.com/apis/database) republishes Cricsheet internationals and
     # the IPL. Its copy is downloaded separately, so agreement confirms our parse.
-    tigzig = ROOT / "data" / "sources" / "tigzig" / "cricket_all_tables.duckdb"
+    tigzig = sources / "tigzig" / "cricket_all_tables.duckdb"
     if tigzig.exists():
         conn.execute(f"ATTACH IF NOT EXISTS '{tigzig}' AS tigzig (READ_ONLY)")
         tz = _one(
@@ -101,8 +101,9 @@ def _checks(conn: duckdb.DuckDBPyConnection) -> list[Check]:
             FROM t JOIN o USING (match_id, innings)
             """,
         )
+        rate = tz[1] / tz[0] if tz[0] else 0
         add("TigZig cross-check", "Innings runs and ball counts identical to TigZig's copy of the same matches",
-            ">= 99.9%", f"{tz[1]:,} of {tz[0]:,} innings ({tz[1] / tz[0]:.3%})", tz[1] >= 0.999 * tz[0])
+            ">= 99.9%", f"{tz[1]:,} of {tz[0]:,} innings ({rate:.3%})", rate >= 0.999)
         add("TigZig cross-check", "TigZig matches missing from CricAtlas (TigZig refreshes twice daily)",
             "only matches newer than our Cricsheet download", f"{tz[3]:,} of {tz[2]:,}", tz[3] <= 50)
     else:
@@ -339,11 +340,13 @@ def _yearly(conn: duckdb.DuckDBPyConnection, fmt: str) -> str:
     return "\n".join(lines)
 
 
-def run(db_path: Path, docs: Path) -> int:
+def run(
+    db_path: Path, docs: Path, *, build: Path = BUILD, sources: Path = ROOT / "data" / "sources"
+) -> int:
     conn = duckdb.connect(str(db_path))
-    conn.execute(f"ATTACH '{BUILD / 'work.duckdb'}' AS work (READ_ONLY)")
     try:
-        checks = _checks(conn)
+        conn.execute(f"ATTACH '{build / 'work.duckdb'}' AS work (READ_ONLY)")
+        checks = _checks(conn, build, sources)
         limitations = _limitations(conn)
         conn.execute(
             "CREATE OR REPLACE TABLE analytics.validation_checks (family VARCHAR, name VARCHAR, expected VARCHAR, actual VARCHAR, status VARCHAR)"
