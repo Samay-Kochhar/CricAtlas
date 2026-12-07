@@ -213,10 +213,12 @@ def _current_version(pointer: Path, current: dict) -> Path:
     version = current.get("version", "")
     if not VERSION_PATTERN.fullmatch(version):
         raise RefreshError("The current dataset pointer has an invalid version.")
-    database = pointer.parent / "versions" / version / DATABASE
-    if not database.is_file() or _sha256(database) != current["database_sha256"]:
-        raise RefreshError("The current dataset failed its checksum. Restore it before refreshing.")
-    return database
+    directory = pointer.parent / "versions" / version
+    for name, checksum in [(DATABASE, "database_sha256"), (ARCHIVE, "sha256")]:
+        asset = directory / name
+        if not asset.is_file() or _sha256(asset) != current[checksum]:
+            raise RefreshError("The current dataset failed its checksum. Restore it before refreshing.")
+    return directory / DATABASE
 
 
 def _publish(candidate: Path, current: Path, public_hashes: dict, fingerprint: str) -> None:

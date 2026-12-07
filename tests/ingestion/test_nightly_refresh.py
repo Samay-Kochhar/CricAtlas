@@ -156,6 +156,20 @@ def test_edited_line_length_snapshot_rebuilds_with_unchanged_public_inputs(local
     assert len(builds) == 2
 
 
+def test_changed_inputs_do_not_replace_a_corrupt_baseline(local_refresh):
+    args, public, builds, invoke = local_refresh
+    invoke()
+    pointer = args.output / "current.json"
+    original = pointer.read_bytes()
+    (args.output / json.loads(original)["url"]).write_text("truncated")
+    public["cricsheet"] = "new inputs"
+
+    with pytest.raises(refresh.RefreshError, match="failed its checksum"):
+        invoke()
+    assert len(builds) == 1
+    assert pointer.read_bytes() == original
+
+
 def test_dry_run_checks_data_without_selecting_a_version(local_refresh):
     args, _, builds, invoke = local_refresh
     args.keep_local = False
