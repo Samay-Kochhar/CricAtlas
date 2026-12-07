@@ -178,7 +178,7 @@ def test_dry_run_checks_data_without_selecting_a_version(local_refresh):
     assert not (args.output / "current.json").exists()
 
 
-def make_database(path, *, match="1", include_line=True):
+def make_database(path, *, match="1", format_name="ODI", include_line=True):
     with duckdb.connect(str(path)) as conn:
         conn.execute("CREATE SCHEMA analytics")
         conn.execute("CREATE TABLE analytics.matches (match_id VARCHAR, score_source VARCHAR)")
@@ -186,12 +186,13 @@ def make_database(path, *, match="1", include_line=True):
         conn.execute(
             """
             CREATE TABLE analytics.deliveries
-                (format VARCHAR, gender VARCHAR, year INTEGER, ll_source VARCHAR, length VARCHAR, line VARCHAR)
+                (match_id VARCHAR, format VARCHAR, gender VARCHAR, year INTEGER,
+                 ll_source VARCHAR, length VARCHAR, line VARCHAR)
             """
         )
         conn.execute(
-            "INSERT INTO analytics.deliveries VALUES ('ODI', 'male', 2025, ?, ?, NULL)",
-            ["aucb", "FULL"] if include_line else [None, None],
+            "INSERT INTO analytics.deliveries VALUES (?, ?, 'male', 2025, ?, ?, NULL)",
+            [match, format_name, "aucb" if include_line else None, "FULL" if include_line else None],
         )
 
 
@@ -206,3 +207,17 @@ def test_candidate_retention_checks_use_actual_database_rows(tmp_path, match, in
     make_database(candidate, match=match, include_line=include_line)
     with pytest.raises(refresh.RefreshError, match=failure):
         refresh._check_retention(candidate, baseline)
+
+
+@pytest.mark.parametrize("include_line", [True, False])
+def test_reviewed_format_change_keeps_its_own_line_length_records(tmp_path, include_line):
+    baseline = tmp_path / "baseline.duckdb"
+    candidate = tmp_path / "candidate.duckdb"
+    match = "1450703"
+    make_database(baseline, match=match, format_name="List A (other international)")
+    make_database(candidate, match=match, include_line=include_line)
+    if include_line:
+        refresh._check_retention(candidate, baseline)
+    else:
+        with pytest.raises(refresh.RefreshError, match="lost line and length coverage"):
+            refresh._check_retention(candidate, baseline)

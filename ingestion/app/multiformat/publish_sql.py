@@ -263,7 +263,11 @@ SELECT
   NULL AS fielders,
   b.is_wicket AND lower(b.dismissal_type) IN ('bowled', 'caught', 'caught and bowled', 'lbw', 'stumped', 'hit wicket') AS is_bowler_wicket,
   NULL AS wicket2_kind, NULL AS player_out2, NULL AS review_by, NULL AS review_decision,
-  NULL::INTEGER AS target_runs, NULL::FLOAT AS target_overs, FALSE AS declared
+  -- Afghanistan chased 225 in 50 overs against India on 22 June 2019.
+  -- https://www.bcci.tv/matches/1d6ba63d-57e9-4e6e-be3c-f04f056c3543/afghanistan-vs-india
+  CASE WHEN b.fixture_id = '1144510' AND b.innings = 2 THEN 225 END AS target_runs,
+  CASE WHEN b.fixture_id = '1144510' AND b.innings = 2 THEN 50::FLOAT END AS target_overs,
+  FALSE AS declared
 FROM enrich.balls b
 LEFT JOIN player_resolved pr_bat ON pr_bat.fam = 'espn' AND pr_bat.src_id IS NOT DISTINCT FROM b.batter_src_id AND pr_bat.nm IS NOT DISTINCT FROM b.batter
 LEFT JOIN player_resolved pr_bowl ON pr_bowl.fam = 'espn' AND pr_bowl.src_id IS NOT DISTINCT FROM b.bowler_src_id AND pr_bowl.nm IS NOT DISTINCT FROM b.bowler

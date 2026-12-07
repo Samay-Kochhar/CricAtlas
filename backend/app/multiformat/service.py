@@ -265,15 +265,26 @@ class MultiFormatService:
             )
 
     # ------------------------------------------------------------------ players
+    @staticmethod
+    def _player_match_count(conn: duckdb.DuckDBPyConnection) -> str:
+        has_counts = conn.execute(
+            "SELECT 1 FROM information_schema.tables "
+            "WHERE table_schema = 'analytics' AND table_name = 'player_match_counts'"
+        ).fetchone()
+        if has_counts:
+            return """COALESCE((SELECT matches FROM analytics.player_match_counts
+                               WHERE player_id = p.player_id), 0)"""
+        return """(SELECT count(DISTINCT match_id) FROM analytics.deliveries d
+                   WHERE d.batter_id = p.player_id OR d.bowler_id = p.player_id)"""
+
     def search_players(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
         pattern = f"%{query.strip()}%"
         with self._connect() as conn:
             return _rows(
                 conn,
-                """
+                f"""
                 SELECT p.player_id, p.name, p.unique_name, p.batting_hand, p.bowling_style_group,
-                       (SELECT count(DISTINCT match_id) FROM analytics.deliveries d
-                         WHERE d.batter_id = p.player_id OR d.bowler_id = p.player_id) AS matches
+                       {self._player_match_count(conn)} AS matches
                 FROM analytics.players p
                 WHERE p.name ILIKE ? OR p.unique_name ILIKE ?
                 ORDER BY matches DESC, p.name
@@ -299,8 +310,7 @@ class MultiFormatService:
                 conn,
                 f"""
                 SELECT n.name_key, p.player_id, p.name, p.unique_name,
-                       (SELECT count(DISTINCT match_id) FROM analytics.deliveries d
-                         WHERE d.batter_id = p.player_id OR d.bowler_id = p.player_id) AS matches
+                       {self._player_match_count(conn)} AS matches
                 FROM analytics.player_names n JOIN analytics.players p USING (player_id)
                 WHERE n.name_key IN ({", ".join("?" for _ in keys)})
                 """,

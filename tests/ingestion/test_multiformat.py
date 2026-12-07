@@ -99,3 +99,22 @@ def test_parse_match_counts_legal_balls_and_bowler_wickets() -> None:
     assert [d["legal_ball_in_over"] for d in deliveries] == [0, 1, 2]
     assert deliveries[2]["player_out_id"] == "id-c"
     assert deliveries[2]["is_bowler_wicket"] is False  # run outs are not the bowler's
+
+
+def test_nepal_usa_league_two_match_counts_as_an_odi() -> None:
+    payload = {
+        "info": {
+            "match_type": "ODM",
+            "gender": "male",
+            "team_type": "international",
+            "balls_per_over": 6,
+            "dates": ["2024-10-27"],
+            "teams": ["Nepal", "United States of America"],
+            "event": {"name": "ICC Men's Cricket World Cup League 2"},
+        },
+        "innings": [],
+    }
+
+    match, _, _ = parse_match("1450703", payload)
+    assert match["format"] == "ODI"
+    assert match["match_type"] == "ODM"

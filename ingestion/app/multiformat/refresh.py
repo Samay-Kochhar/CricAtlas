@@ -19,6 +19,7 @@ from importlib.metadata import version as package_version
 from pathlib import Path
 from uuid import uuid4
 
+from ingestion.app.multiformat.reviewed_fixtures import NEPAL_USA_LEAGUE_TWO_ODI
 from scripts.bootstrap_data import _download, _sha256
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -94,6 +95,8 @@ def fetch_public_sources(sources: Path) -> dict[str, str]:
     reference = tigzig / "cricket_all_tables.duckdb"
 
     _download(PUBLIC_URLS["cricsheet"], matches)
+    if not zipfile.is_zipfile(matches):
+        raise RefreshError("Cricsheet returned a page or incomplete download instead of its match ZIP. The previous database is still selected.")
     match_hash = _cricsheet_hash(matches)
     for key, path, required in [
         ("people", people, {"identifier", "name", "unique_name", "key_cricinfo"}),
@@ -107,6 +110,8 @@ def fetch_public_sources(sources: Path) -> dict[str, str]:
 
     archive_path = tigzig / "download.zip"
     _download(PUBLIC_URLS["tigzig"], archive_path)
+    if not zipfile.is_zipfile(archive_path):
+        raise RefreshError("TigZig did not return a valid cricket ZIP. The previous database is still selected.")
     with zipfile.ZipFile(archive_path) as archive:
         with archive.open(reference.name) as source, reference.open("wb") as target:
             shutil.copyfileobj(source, target)
@@ -189,18 +194,28 @@ def _check_retention(candidate: Path, baseline: Path) -> None:
             if not conn.execute(f"SELECT EXISTS (SELECT 1 FROM {database}.deliveries)").fetchone()[0]:
                 raise RefreshError("The baseline or candidate database has no deliveries.")
 
+        conn.execute(
+            "CREATE TEMP TABLE reviewed_format_correction AS SELECT ? AS match_id",
+            [NEPAL_USA_LEAGUE_TWO_ODI],
+        )
+        # Compare the corrected fixture on its own. Its data must survive the
+        # move to ODI even when the new ODI group has ample coverage.
         missing = conn.execute(
             """
             WITH old AS (
-                SELECT format, gender, year, ll_source, count(line) AS lines, count(length) AS lengths
-                FROM previous.analytics.deliveries
+                SELECT CASE WHEN c.match_id IS NOT NULL AND d.format = 'List A (other international)'
+                            THEN 'ODI' ELSE d.format END AS format,
+                       coalesce(c.match_id, '') AS fixture,
+                       gender, year, ll_source, count(line) AS lines, count(length) AS lengths
+                FROM previous.analytics.deliveries d LEFT JOIN reviewed_format_correction c USING (match_id)
                 WHERE length IS NOT NULL OR line IS NOT NULL GROUP BY ALL
             ), new AS (
-                SELECT format, gender, year, ll_source, count(line) AS lines, count(length) AS lengths
-                FROM analytics.deliveries
+                SELECT format, coalesce(c.match_id, '') AS fixture,
+                       gender, year, ll_source, count(line) AS lines, count(length) AS lengths
+                FROM analytics.deliveries d LEFT JOIN reviewed_format_correction c USING (match_id)
                 WHERE length IS NOT NULL OR line IS NOT NULL GROUP BY ALL
             )
-            SELECT count(*) FROM old LEFT JOIN new USING (format, gender, year, ll_source)
+            SELECT count(*) FROM old LEFT JOIN new USING (format, fixture, gender, year, ll_source)
             WHERE coalesce(new.lines, 0) < old.lines * 0.99
                OR coalesce(new.lengths, 0) < old.lengths * 0.99
             """

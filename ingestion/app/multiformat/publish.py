@@ -82,6 +82,34 @@ SELECT DISTINCT lower(name) AS name_key, name, player_id FROM (
   UNION ALL SELECT name, identifier FROM read_csv('{names}', all_varchar = true, header = true)
 ) WHERE name IS NOT NULL;
 
+-- Copy a lighting label only when the match ID and date agree and the old
+-- records agree on one label. Leave unmatched and conflicting labels unknown.
+CREATE OR REPLACE TABLE out.analytics.odi_match_lighting AS
+WITH historical AS (
+    SELECT p_match AS match_id, min(try_cast(date AS DATE)) AS match_date, min(daynight) AS daynight
+    FROM espn_db.analytics.deliveries_v1
+    GROUP BY p_match
+    HAVING count(DISTINCT try_cast(date AS DATE)) = 1
+       AND count(DISTINCT daynight) = 1
+       AND min(daynight) IN ('day match', 'day/night match', 'night match')
+)
+SELECT m.match_id, h.daynight
+FROM out.analytics.matches m
+JOIN historical h ON h.match_id = m.match_id AND h.match_date = m.start_date
+WHERE m.format = 'ODI' AND m.gender = 'male';
+
+-- A player can appear in both roles in a match. Count that match once.
+CREATE OR REPLACE TABLE out.analytics.player_match_counts AS
+SELECT player_id, count(*) AS matches
+FROM (
+    SELECT batter_id AS player_id, match_id
+    FROM out.analytics.deliveries WHERE batter_id IS NOT NULL
+    UNION
+    SELECT bowler_id AS player_id, match_id
+    FROM out.analytics.deliveries WHERE bowler_id IS NOT NULL
+)
+GROUP BY player_id;
+
 CREATE OR REPLACE TABLE out.analytics.build_info AS
 SELECT current_timestamp::TIMESTAMP AS built_at,
        (SELECT max(start_date) FROM cs.matches) AS cricsheet_latest_match,

@@ -17,6 +17,8 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from ingestion.app.multiformat.reviewed_fixtures import NEPAL_USA_LEAGUE_TWO_ODI
+
 # Dismissal kinds credited to the bowler. Run outs, retirements, obstructing the
 # field, handled the ball and timed out are team dismissals only.
 BOWLER_WICKET_KINDS = frozenset(
@@ -161,15 +163,19 @@ def parse_match(match_id: str, payload: dict[str, Any]) -> tuple[dict, list[dict
     dates = sorted(date.fromisoformat(str(d)) for d in info.get("dates") or [])
     toss = info.get("toss") or {}
     meta = payload.get("meta") or {}
+    match_format = classify_format(
+        info.get("match_type", ""), info.get("team_type"), info.get("balls_per_over"), competition
+    )
+    # Nepal–USA, 27 October 2024: Cricsheet labels this League 2 ODI as ODM.
+    if match_id == NEPAL_USA_LEAGUE_TWO_ODI and match_format == "List A (other international)":
+        match_format = "ODI"
 
     match = {
         "match_id": match_id,
         "match_type": info.get("match_type"),
         "gender": info.get("gender"),
         "team_type": info.get("team_type"),
-        "format": classify_format(
-            info.get("match_type", ""), info.get("team_type"), info.get("balls_per_over"), competition
-        ),
+        "format": match_format,
         "competition": competition or None,
         "event_match_number": None if event.get("match_number") is None else str(event.get("match_number")),
         "event_stage": _str_or_none(event.get("stage") or event.get("group")),
