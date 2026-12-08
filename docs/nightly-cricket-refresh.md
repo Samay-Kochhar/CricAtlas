@@ -97,3 +97,16 @@ projection. The serving location also needs to demonstrate that byte ranges
 work with the Vercel reader. Only after both conditions are met can the website
 select this new manifest instead of its existing prepared download.
 [DuckDB remote database documentation](https://duckdb.org/docs/stable/guides/network_cloud_storage/duckdb_over_https_or_s3)
+
+## Test one file for all formats
+
+The shared build now prepares the records the existing men's ODI questions
+and explorers expect. They are derived from the same shared deliveries, with
+historical player display names and match details matched by ID. The old file
+is used as a build input for those details, never opened by the single-file app.
+
+On a private preview, set `MULTIFORMAT_DUCKDB_PATH` to the checked file and
+`CRICATLAS_USE_SHARED_ODI=true`. The current Streamlit screens then open that
+file for every format. Leave the live setting off until the saved questions,
+reviewed scorecards and explorer checks pass. To compare saved answers
+without a model call, use `python -m scripts.replay_odi_store_comparison`.

@@ -1,6 +1,9 @@
+import duckdb
+
 from ingestion.app.multiformat.align import Ball, align_innings, align_sequences, name_key
 from ingestion.app.multiformat.commentary import parse
 from ingestion.app.multiformat.cricsheet import classify_format, parse_match
+from ingestion.app.multiformat.publish import build_shared_odi_tables
 
 
 def ball(key, over, batter="A Batter", bowler="B Bowler", runs=0, extras=0, wide=False, noball=False, wicket=False):
@@ -118,3 +121,57 @@ def test_nepal_usa_league_two_match_counts_as_an_odi() -> None:
     match, _, _ = parse_match("1450703", payload)
     assert match["format"] == "ODI"
     assert match["match_type"] == "ODM"
+
+
+def test_shared_odi_reader_uses_player_ids_and_preserves_delivery_events() -> None:
+    with duckdb.connect() as db:
+        db.execute("""
+            CREATE SCHEMA analytics;
+            CREATE TABLE analytics.matches (
+                match_id VARCHAR, balls_per_over INTEGER, scheduled_overs INTEGER,
+                winner VARCHAR, toss_winner VARCHAR, method VARCHAR
+            );
+            INSERT INTO analytics.matches VALUES ('match', 6, 50, 'India', 'India', NULL);
+            CREATE TABLE analytics.players (player_id VARCHAR, cricinfo_id VARCHAR, unique_name VARCHAR);
+            INSERT INTO analytics.players VALUES ('kohli', '253802', 'V Kohli'), ('bowler', '2', 'Bowler');
+            CREATE TABLE analytics.odi_player_display_names (player_id VARCHAR, name VARCHAR);
+            INSERT INTO analytics.odi_player_display_names VALUES ('kohli', 'Virat Kohli');
+            CREATE TABLE analytics.odi_match_lighting (
+                match_id VARCHAR, daynight VARCHAR, country VARCHAR, gmt_offset VARCHAR
+            );
+            INSERT INTO analytics.odi_match_lighting VALUES ('match', 'day/night match', 'India', NULL);
+            CREATE TABLE analytics.deliveries AS
+            SELECT 'match' AS match_id, 'ODI' AS format, gender, is_super_over,
+                   2 AS innings_no, 'India' AS batting_team, 'Australia' AS bowling_team,
+                   'kohli' AS batter_id, 'bowler' AS bowler_id, NULL::VARCHAR AS player_out_id,
+                   'V Kohli' AS batter, 'Bowler' AS bowler, 0 AS over_no, sequence AS delivery_in_over,
+                   sequence AS innings_delivery_seq, wides = 0 AND noballs = 0 AS is_legal,
+                   runs_batter, wides, noballs, 0 AS byes, 0 AS legbyes, 0 AS penalty,
+                   runs_batter + wides + noballs AS runs_total, FALSE AS is_wicket,
+                   FALSE AS is_bowler_wicket, NULL::VARCHAR AS wicket_kind, NULL::VARCHAR AS wicket2_kind,
+                   0 AS non_boundary, 225 AS target_runs, 50.0::FLOAT AS target_overs,
+                   DATE '2024-01-01' AS match_date, 2024 AS year, 'Chennai' AS venue, 'World Cup' AS competition,
+                   'RHB' AS batter_hand, 'RF' AS bowler_style_code, 'pace bowler' AS bowler_kind,
+                   1 AS wagon_x, 2 AS wagon_y, 3 AS wagon_zone, 'ON_THE_STUMPS' AS line,
+                   'FULL' AS length, 'DRIVE' AS shot, TRUE AS in_control
+            FROM (VALUES
+                (1, 0, 1, 0, 'male', FALSE),
+                (2, 4, 0, 1, 'male', FALSE),
+                (3, 0, 0, 0, 'male', FALSE),
+                (4, 4, 0, 0, 'female', FALSE),
+                (5, 6, 0, 0, 'male', TRUE)
+            ) AS inputs (sequence, runs_batter, wides, noballs, gender, is_super_over);
+        """)
+
+        build_shared_odi_tables(db)
+
+        rows = db.execute("""
+            SELECT bat, ballfaced, score, inns_runs, inns_balls, inns_balls_rem,
+                   target, country, daynight
+            FROM analytics.deliveries_v1 ORDER BY ball_id
+        """).fetchall()
+        assert rows == [
+            ("Virat Kohli", "0", "1", "1", "0", "300", "225", "India", "day/night match"),
+            ("Virat Kohli", "1", "5", "6", "0", "300", "225", "India", "day/night match"),
+            ("Virat Kohli", "1", "0", "6", "1", "299", "225", "India", "day/night match"),
+        ]

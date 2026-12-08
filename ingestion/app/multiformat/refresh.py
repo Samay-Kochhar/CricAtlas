@@ -139,6 +139,8 @@ def _private_inputs(data: Path, line_length_dir: Path, odi_db: Path) -> dict[str
 
 def _build_fingerprint() -> str:
     inputs = {path.name: _sha256(path) for path in Path(__file__).parent.glob("*.py")}
+    for name in ("shared_odi_projection.sql", "derived_views.sql"):
+        inputs[name] = _sha256(ROOT / "ingestion" / "sql" / name)
     for package in ("duckdb", "pyarrow"):
         inputs[package] = package_version(package)
     return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()

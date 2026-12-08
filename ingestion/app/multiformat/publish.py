@@ -82,22 +82,45 @@ SELECT DISTINCT lower(name) AS name_key, name, player_id FROM (
   UNION ALL SELECT name, identifier FROM read_csv('{names}', all_varchar = true, header = true)
 ) WHERE name IS NOT NULL;
 
--- Copy a lighting label only when the match ID and date agree and the old
--- records agree on one label. Leave unmatched and conflicting labels unknown.
+-- Match metadata uses the exact match ID and date. Conflicting values are unknown.
+"""
+
+ODI_METADATA_SQL = """
 CREATE OR REPLACE TABLE out.analytics.odi_match_lighting AS
 WITH historical AS (
-    SELECT p_match AS match_id, min(try_cast(date AS DATE)) AS match_date, min(daynight) AS daynight
+    SELECT p_match AS match_id, min(try_cast(date AS DATE)) AS match_date,
+           CASE WHEN count(DISTINCT daynight) = 1
+                 AND min(daynight) IN ('day match', 'day/night match', 'night match')
+                THEN min(daynight) END AS daynight,
+           CASE WHEN count(DISTINCT country) = 1 THEN min(country) END AS country,
+           CASE WHEN count(DISTINCT gmt_offset) = 1 THEN min(gmt_offset) END AS gmt_offset
     FROM espn_db.analytics.deliveries_v1
     GROUP BY p_match
     HAVING count(DISTINCT try_cast(date AS DATE)) = 1
-       AND count(DISTINCT daynight) = 1
-       AND min(daynight) IN ('day match', 'day/night match', 'night match')
 )
-SELECT m.match_id, h.daynight
+SELECT m.match_id, h.daynight, h.country, h.gmt_offset
 FROM out.analytics.matches m
 JOIN historical h ON h.match_id = m.match_id AND h.match_date = m.start_date
 WHERE m.format = 'ODI' AND m.gender = 'male';
 
+-- The approved ODI pages display full player names. Join those names by the
+-- player ID recorded in both sources, never by matching display text.
+CREATE OR REPLACE TABLE out.analytics.odi_player_display_names AS
+WITH historical_names AS (
+    SELECT p_bat AS cricinfo_id, bat AS name FROM espn_db.analytics.deliveries_v1
+    UNION ALL
+    SELECT p_bowl AS cricinfo_id, bowl AS name FROM espn_db.analytics.deliveries_v1
+), counts AS (
+    SELECT cricinfo_id, name, count(*) AS observations
+    FROM historical_names WHERE nullif(trim(name), '') IS NOT NULL AND cricinfo_id IS NOT NULL
+    GROUP BY cricinfo_id, name
+)
+SELECT p.player_id, c.name
+FROM out.analytics.players p JOIN counts c USING (cricinfo_id)
+QUALIFY row_number() OVER (PARTITION BY p.player_id ORDER BY c.observations DESC, c.name) = 1;
+"""
+
+PLAYER_COUNTS_SQL = """
 -- A player can appear in both roles in a match. Count that match once.
 CREATE OR REPLACE TABLE out.analytics.player_match_counts AS
 SELECT player_id, count(*) AS matches
@@ -132,6 +155,21 @@ VIEWS = {
 }
 
 
+def build_shared_odi_tables(conn: duckdb.DuckDBPyConnection) -> None:
+    sql_dir = Path(__file__).resolve().parents[2] / "sql"
+    conn.execute((sql_dir / "shared_odi_projection.sql").read_text(encoding="utf-8"))
+    conn.execute((sql_dir / "derived_views.sql").read_text(encoding="utf-8"))
+    raw_count, odi_count = conn.execute(
+        """
+        SELECT (SELECT count(*) FROM analytics.deliveries
+                WHERE format = 'ODI' AND gender = 'male' AND NOT is_super_over),
+               (SELECT count(*) FROM analytics.deliveries_v1)
+        """
+    ).fetchone()
+    if not raw_count or raw_count != odi_count:
+        raise RuntimeError("The men's ODI tables do not preserve one row for each shared delivery.")
+
+
 def run(conn: duckdb.DuckDBPyConnection, output: Path, sources: Path) -> None:
     staging = output.with_suffix(".staging.duckdb")
     for path in (staging, Path(str(staging) + ".wal")):
@@ -150,6 +188,8 @@ def run(conn: duckdb.DuckDBPyConnection, output: Path, sources: Path) -> None:
         conn.execute(BACKBONE_SQL.format(names=sources / "cricsheet" / "names.csv"))
         conn.execute(FINAL_SQL)
         conn.execute(COVERAGE_SQL.format(names=sources / "cricsheet" / "names.csv"))
+        conn.execute(ODI_METADATA_SQL)
+        conn.execute(PLAYER_COUNTS_SQL)
         conn.execute(
             "CREATE OR REPLACE TABLE out.analytics.source_fixture_map AS "
             "SELECT * FROM enrich.fixture_match"
@@ -162,6 +202,7 @@ def run(conn: duckdb.DuckDBPyConnection, output: Path, sources: Path) -> None:
     try:
         for name, where in VIEWS.items():
             published.execute(f"CREATE OR REPLACE VIEW analytics.{name} AS SELECT * FROM analytics.deliveries WHERE {where}")
+        build_shared_odi_tables(published)
     finally:
         published.close()
     os.replace(staging, output)

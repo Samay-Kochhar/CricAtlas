@@ -133,9 +133,31 @@ def compare(old: dict, candidate: dict) -> Counter:
     return counts
 
 
+def load_saved_baseline(paths: list[Path], jobs: dict) -> dict:
+    expected = {(corpus, case['id']) for cases in jobs.values() for corpus, case, _ in cases}
+    baseline = {}
+    for path in paths:
+        with checked_file(path).open(encoding='utf-8') as stream:
+            for line in stream:
+                row = json.loads(line)
+                key = (row.pop('corpus'), row.pop('case_id'))
+                if key not in expected:
+                    continue
+                if key in baseline:
+                    raise ValueError(f'Duplicate baseline answer for {key}')
+                baseline[key] = row
+    missing = expected - baseline.keys()
+    if missing:
+        raise ValueError(f'The saved baseline lacks {len(missing)} selected cases')
+    return baseline
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--old-db', type=Path, required=True)
+    baseline = parser.add_mutually_exclusive_group(required=True)
+    baseline.add_argument('--old-db', type=Path)
+    baseline.add_argument('--old-results', type=Path, action='append',
+                          help='Reuse saved baseline answers for the same cases and app version.')
     parser.add_argument('--candidate-db', type=Path, required=True)
     parser.add_argument('--priority-benchmark', type=Path)
     parser.add_argument('--capture-root', type=Path, help='Fallback checkout for captures listed in the manifest.')
@@ -144,7 +166,6 @@ def main() -> int:
     args = parser.parse_args()
     output = checked_output(args.output)
     output.mkdir(parents=True, exist_ok=True)
-    old = checked_file(args.old_db)
     candidate = checked_file(args.candidate_db)
     release_regression.disable_network()
     logging.disable(logging.INFO)
@@ -153,7 +174,10 @@ def main() -> int:
     if not jobs:
         parser.error('No saved cases match the selected corpora.')
     reason = compatibility(candidate)
-    original = replay(old, jobs, output / 'saved-chat-old.jsonl')
+    if args.old_results:
+        original = load_saved_baseline(args.old_results, jobs)
+    else:
+        original = replay(checked_file(args.old_db), jobs, output / 'saved-chat-old.jsonl')
     counts = {'old_cases': len(original), 'skipped_optional_corpora': skipped}
     if reason:
         counts['candidate_blocker'] = reason
