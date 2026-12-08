@@ -162,6 +162,7 @@ def main() -> int:
     parser.add_argument('--priority-benchmark', type=Path)
     parser.add_argument('--capture-root', type=Path, help='Fallback checkout for captures listed in the manifest.')
     parser.add_argument('--corpus', action='append', default=[])
+    parser.add_argument('--case-id', action='append', default=[], help='Run only these saved cases.')
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args()
     output = checked_output(args.output)
@@ -171,6 +172,10 @@ def main() -> int:
     logging.disable(logging.INFO)
     root = Path(__file__).absolute().parents[1]
     jobs, skipped = jobs_for_manifest(root, args.capture_root or root, args.priority_benchmark, set(args.corpus))
+    if args.case_id:
+        selected = set(args.case_id)
+        jobs = {mode: [job for job in entries if job[1]['id'] in selected] for mode, entries in jobs.items()}
+        jobs = {mode: entries for mode, entries in jobs.items() if entries}
     if not jobs:
         parser.error('No saved cases match the selected corpora.')
     reason = compatibility(candidate)

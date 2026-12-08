@@ -150,7 +150,8 @@ def test_shared_odi_reader_uses_player_ids_and_preserves_delivery_events() -> No
                    runs_batter + wides + noballs AS runs_total, FALSE AS is_wicket,
                    FALSE AS is_bowler_wicket, NULL::VARCHAR AS wicket_kind, NULL::VARCHAR AS wicket2_kind,
                    0 AS non_boundary, 225 AS target_runs, 50.0::FLOAT AS target_overs,
-                   DATE '2024-01-01' AS match_date, 2024 AS year, 'Chennai' AS venue, 'World Cup' AS competition,
+                   DATE '2024-01-01' AS match_date, 2024 AS year, 'Lord''s' AS venue, 'London' AS city,
+                   'World Cup' AS competition,
                    'RHB' AS batter_hand, 'RF' AS bowler_style_code, 'pace bowler' AS bowler_kind,
                    1 AS wagon_x, 2 AS wagon_y, 3 AS wagon_zone, 'ON_THE_STUMPS' AS line,
                    'FULL' AS length, 'DRIVE' AS shot, TRUE AS in_control
@@ -174,4 +175,7 @@ def test_shared_odi_reader_uses_player_ids_and_preserves_delivery_events() -> No
             ("Virat Kohli", "0", "1", "1", "0", "300", "225", "India", "day/night match"),
             ("Virat Kohli", "1", "5", "6", "0", "300", "225", "India", "day/night match"),
             ("Virat Kohli", "1", "0", "6", "1", "299", "225", "India", "day/night match"),
+        ]
+        assert db.execute("SELECT DISTINCT ground FROM analytics.deliveries_v1").fetchall() == [
+            ("Lord's, London",)
         ]
