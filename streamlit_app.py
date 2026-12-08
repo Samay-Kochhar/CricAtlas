@@ -75,7 +75,7 @@ def _use_shared_odi() -> bool:
 
 
 def _multiformat_database_path() -> Path:
-    return Path(os.getenv("MULTIFORMAT_DUCKDB_PATH") or DATA_DIR / "cricket_all.duckdb")
+    return Path(os.getenv("MULTIFORMAT_DUCKDB_PATH") or ROOT / "data" / "cricket_all.duckdb")
 
 
 def _prepare_odi_database(path: Path, *, shared: bool) -> None:
