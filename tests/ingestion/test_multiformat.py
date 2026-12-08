@@ -190,4 +190,7 @@ def test_shared_odi_reader_uses_player_ids_and_preserves_delivery_events() -> No
         assert db.execute("SELECT outcome, predscore, wprob FROM analytics.deliveries_v1 WHERE ball_id = '0.04'").fetchone() == (
             "run", "225.0", "45.0"
         )
+        assert db.execute('SELECT DISTINCT "out", bat_out FROM analytics.deliveries_v1').fetchall() == [
+            ("False", "True"),
+        ]
         assert db.execute("SELECT fours, sixes FROM analytics.player_year_batting").fetchone() == (1, 0)

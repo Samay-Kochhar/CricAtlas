@@ -66,7 +66,7 @@ SELECT match_id AS p_match,
             WHEN runs_batter = 4 AND NOT non_boundary THEN 'four'
             WHEN runs_batter = 6 AND NOT non_boundary THEN 'six'
             ELSE 'run' END AS outcome,
-       CAST(runs_total AS VARCHAR) AS score, CAST(is_wicket AS VARCHAR) AS out,
+       CAST(runs_total AS VARCHAR) AS score, CASE WHEN is_wicket THEN 'True' ELSE 'False' END AS out,
        CASE WHEN wicket_kind = 'lbw' THEN 'leg before wicket'
             WHEN wicket_kind = 'retired hurt' THEN 'retired not out (hurt)'
             ELSE wicket_kind END AS dismissal,
@@ -99,7 +99,7 @@ SELECT match_id AS p_match,
        CAST(runs_batter AS VARCHAR) AS batruns,
        CAST(CAST(coalesce(wides, 0) = 0 AS INTEGER) AS VARCHAR) AS ballfaced,
        CAST(bowler_runs AS VARCHAR) AS bowlruns,
-       CAST(NOT is_wicket OR dismissed_id = batting_id AS VARCHAR) AS bat_out,
+       CASE WHEN NOT is_wicket OR dismissed_id = batting_id THEN 'True' ELSE 'False' END AS bat_out,
        CASE WHEN method IN ('D/L', 'DLS') THEN '1' END AS rain, daynight,
        gmt_offset, CAST(wagon_x AS VARCHAR) AS wagonX,
        CAST(wagon_y AS VARCHAR) AS wagonY, CAST(wagon_zone AS VARCHAR) AS wagonZone,
