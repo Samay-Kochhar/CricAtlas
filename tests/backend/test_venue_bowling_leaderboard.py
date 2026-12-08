@@ -20,7 +20,8 @@ def repository(tmp_path):
         conn.execute('''CREATE TABLE analytics.deliveries_v1 (
             bowl VARCHAR, ground VARCHAR, p_match INTEGER, team_bowl VARCHAR,
             wide INTEGER, noball INTEGER, batruns INTEGER, bowlruns INTEGER,
-            dismissal VARCHAR, year INTEGER, over DOUBLE)''')
+            dismissal VARCHAR, year INTEGER, over DOUBLE,
+            outcome VARCHAR GENERATED ALWAYS AS (CASE batruns WHEN 4 THEN 'four' WHEN 6 THEN 'six' ELSE 'run' END))''')
         rows = []
         # Same ODI across two historical labels; filter first, then distinct matches.
         for alias in ("Feroz Shah Kotla, Delhi", "Arun Jaitley Stadium, Delhi"):

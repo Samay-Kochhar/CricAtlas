@@ -29,6 +29,7 @@ class Repository:
                 noball INTEGER, batruns INTEGER, bowlruns INTEGER, dismissal VARCHAR,
                 out VARCHAR, control INTEGER, length VARCHAR, over INTEGER,
                 bowl_kind VARCHAR, ground VARCHAR, year INTEGER,
+                outcome VARCHAR GENERATED ALWAYS AS (CASE batruns WHEN 4 THEN 'four' WHEN 6 THEN 'six' ELSE 'run' END),
                 p_bat VARCHAR GENERATED ALWAYS AS (bat) VIRTUAL, p_out VARCHAR GENERATED ALWAYS AS (CASE WHEN LOWER(CAST(out AS VARCHAR)) = 'true' THEN bat END) VIRTUAL
             )"""
         )

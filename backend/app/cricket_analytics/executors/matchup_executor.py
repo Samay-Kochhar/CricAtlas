@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from backend.app.cricket_analytics.cricket_definitions import boundary_predicate
 from backend.app.cricket_analytics.dismissal_sql import (
     OWN_DISMISSAL,
     batting_relation_sql,
@@ -146,7 +147,7 @@ def build_matchup_query(plan: CricketQueryPlan) -> MatchupBuild:
                 SUM(CASE WHEN {"NOT synthetic_dismissal AND " if batting else ""}{BOWLER_WICKET} THEN 1 ELSE 0 END) AS wickets,
                 SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND COALESCE(TRY_CAST(batruns AS INTEGER), 0) = 0 THEN 1 ELSE 0 END) AS dot_balls,
                 SUM(CASE WHEN {"NOT synthetic_dismissal AND " if batting else ""}{LEGAL_BALL} AND COALESCE(TRY_CAST(bowlruns AS INTEGER), 0) = 0 THEN 1 ELSE 0 END) AS bowler_dot_balls,
-                SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+                SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
                 SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(control AS DOUBLE) = 0 THEN 1 ELSE 0 END) AS false_shots
               FROM {relation}
               WHERE {' AND '.join(where_clauses)}

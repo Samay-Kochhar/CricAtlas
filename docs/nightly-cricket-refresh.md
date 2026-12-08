@@ -105,8 +105,10 @@ and explorers expect. They are derived from the same shared deliveries, with
 historical player display names and match details matched by ID. The old file
 is used as a build input for those details, never opened by the single-file app.
 
-On a private preview, set `MULTIFORMAT_DUCKDB_PATH` to the checked file and
-`CRICATLAS_USE_SHARED_ODI=true`. The current Streamlit screens then open that
-file for every format. Leave the live setting off until the saved questions,
-reviewed scorecards and explorer checks pass. To compare saved answers
+Set `MULTIFORMAT_DUCKDB_PATH` to the checked file on a private preview. The
+Streamlit screens and API open that file for every format. On a fresh
+Streamlit host, set `CRICATLAS_RECORDS_MANIFEST` to the approved download
+manifest. The previously published download predates the men's ODI tables.
+Keep the public app on its current release until the saved questions,
+scorecards and explorer checks have been reviewed. To compare saved answers
 without a model call, use `python -m scripts.replay_odi_store_comparison`.

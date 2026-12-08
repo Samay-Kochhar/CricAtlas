@@ -113,7 +113,6 @@ def get_services():
             from backend.app.multiformat.investigation import GeminiToolModel, Investigator, ReadOnlyDatabase
             from backend.app.multiformat.investigation_knowledge import build_knowledge_pack
 
-            odi_db = Path(os.getenv("DUCKDB_PATH", str(multiformat_service.db_path.parent / "odi_analytics.duckdb")))
             multiformat_chat.investigator = Investigator(
                 GeminiToolModel(
                     config.gemini_api_key,
@@ -121,15 +120,14 @@ def get_services():
                     multiformat_service.db_path.parent / "investigation_cache",
                     offline=investigation_offline,
                 ),
-                ReadOnlyDatabase(multiformat_service.db_path, odi_db),
-                build_knowledge_pack(multiformat_service.db_path, odi_db),
+                ReadOnlyDatabase(multiformat_service.db_path),
+                build_knowledge_pack(multiformat_service.db_path),
                 backlog=multiformat_chat.backlog,
             )
     chat_service = ChatService(
         repository=repository,
         query_handler=query_handler,
         gemini_client=gemini_client,
-        # Only when the multi-format database has been built; ODI chat is unchanged either way.
         multiformat=multiformat_chat,
         ask_for_format=os.getenv("CRICATLAS_ASK_FOR_FORMAT", "").lower() == "true",
     )

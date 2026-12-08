@@ -1,6 +1,7 @@
 """Context-filtered explorer aggregates, shared by comparison and venue rankings."""
 
 from backend.app.cricket_analytics.cricket_definitions import (
+    boundary_predicate,
     BOWLER_WICKET_PREDICATE,
     LEGAL_BALL_PREDICATE,
     phase_filter_clause,
@@ -44,7 +45,7 @@ def query_stats(
             COALESCE(SUM(TRY_CAST(batruns AS INTEGER)), 0) AS runs_scored,
             SUM(CASE WHEN is_batter_dismissal THEN 1 ELSE 0 END) AS dismissals,
             SUM(CASE WHEN {faced} AND TRY_CAST(batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
-            SUM(CASE WHEN {faced} AND TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+            SUM(CASE WHEN {faced} AND {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
             COUNT(CASE WHEN {faced} THEN TRY_CAST(control AS DOUBLE) END) AS control_balls,
             COUNT(*) FILTER (WHERE {faced} AND TRY_CAST(control AS DOUBLE) = 0) AS false_shots,
             AVG(CASE WHEN {faced} THEN TRY_CAST(control AS DOUBLE) END) * 100 AS control_percentage
@@ -60,7 +61,7 @@ def query_stats(
             COALESCE(SUM(TRY_CAST(bowlruns AS INTEGER)), 0) AS runs_conceded,
             SUM(CASE WHEN {BOWLER_WICKET_PREDICATE} THEN 1 ELSE 0 END) AS wickets,
             SUM(CASE WHEN {LEGAL_BALL_PREDICATE} AND TRY_CAST(bowlruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
-            SUM(CASE WHEN {LEGAL_BALL_PREDICATE} AND TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls
+            SUM(CASE WHEN {LEGAL_BALL_PREDICATE} AND {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls
         """
         rates = """runs_conceded / NULLIF(wickets, 0) AS bowling_average,
             deliveries / NULLIF(wickets, 0) AS bowling_strike_rate,

@@ -56,6 +56,7 @@ COMPETITION_REGISTRY: tuple[CompetitionDefinition, ...] = (
             r"\b(?:icc\s+)?(?:men'?s\s+)?(?:odi\s+|cricket\s+)?world\s*cup\b|\bcwc\b"
         ),
         stored_by_year={
+            2003: "ICC Cricket World Cup",
             2007: "ICC World Cup",
             2011: "ICC Cricket World Cup",
             2015: "ICC Cricket World Cup",
@@ -68,7 +69,7 @@ COMPETITION_REGISTRY: tuple[CompetitionDefinition, ...] = (
         label="ICC Champions Trophy",
         alias_pattern=r"\b(?:icc\s+)?champions\s+trophy\b",
         stored_by_year={
-            year: "ICC Champions Trophy" for year in (2006, 2009, 2013, 2017)
+            year: "ICC Champions Trophy" for year in (2004, 2006, 2009, 2013, 2017, 2025)
         },
     ),
     CompetitionDefinition(
@@ -76,7 +77,7 @@ COMPETITION_REGISTRY: tuple[CompetitionDefinition, ...] = (
         label="Asia Cup",
         alias_pattern=r"\basia\s+cup\b",
         stored_by_year={
-            year: "Asia Cup" for year in (2008, 2010, 2012, 2014, 2018, 2023)
+            year: "Asia Cup" for year in (2004, 2008, 2010, 2012, 2014, 2018, 2023)
         },
     ),
 )

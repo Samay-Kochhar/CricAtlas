@@ -11,9 +11,6 @@ import streamlit as st
 
 
 ROOT = Path(__file__).resolve().parent
-DATA_DIR = ROOT / "data"
-CSV_PATH = DATA_DIR / "odi_bbb-25.csv"
-DB_PATH = DATA_DIR / "odi_analytics.duckdb"
 LOGGER = logging.getLogger("cricatlas.streamlit")
 CHAT_INPUT_KEY = "atlas_chat_input"
 VOICE_DRAFT_KEY = "atlas_voice_draft"
@@ -28,10 +25,8 @@ SECRET_KEYS = (
     "GEMINI_COMPLEX_MODEL",
     "MULTIFORMAT_PLANNER_MODEL",
     "MULTIFORMAT_INVESTIGATION_MODEL",
-    "CRICATLAS_DATA_URL",
-    "CRICATLAS_DATA_SHA256",
-    "CRICATLAS_DATA_ARCHIVE_MEMBER",
-    "CRICATLAS_USE_SHARED_ODI",
+    "MULTIFORMAT_DUCKDB_PATH",
+    "CRICATLAS_RECORDS_MANIFEST",
     "CRICATLAS_LOCAL_VOICE",
     "CRICATLAS_HOSTED_VOICE",
 )
@@ -50,10 +45,6 @@ def apply_cloud_secrets() -> None:
         pass
 
     os.environ.setdefault("APP_ENV", "production")
-    if _use_shared_odi():
-        os.environ["DUCKDB_PATH"] = str(_multiformat_database_path())
-    else:
-        os.environ.setdefault("DUCKDB_PATH", str(DB_PATH))
     os.environ.setdefault("USE_SEMANTIC_ANALYTICS_V2", "true")
     os.environ.setdefault("SEMANTIC_V2_DEV_FALLBACK", "false")
     # Ask "which format?" rather than quietly answering a format-less question from ODIs.
@@ -70,46 +61,26 @@ def _database_signature(path: Path) -> tuple[str, int | None, int | None]:
         return str(path), None, None
 
 
-def _use_shared_odi() -> bool:
-    return os.getenv("CRICATLAS_USE_SHARED_ODI", "").lower() == "true"
-
-
 def _multiformat_database_path() -> Path:
-    return Path(os.getenv("MULTIFORMAT_DUCKDB_PATH") or ROOT / "data" / "cricket_all.duckdb")
+    from backend.app.config import resolve_records_path
+
+    return resolve_records_path(ROOT)
 
 
-def _prepare_odi_database(path: Path, *, shared: bool) -> None:
-    if shared:
-        # The preview must fail if its checked file is missing or incomplete.
-        # In particular, never bootstrap legacy records into the shared path.
-        from backend.app.db.connection import get_connection
+@st.cache_resource(show_spinner=False)
+def _check_cricket_records(signature: tuple[str, int | None, int | None]) -> None:
+    from scripts.bootstrap_multiformat import check_multiformat_database
 
-        with get_connection(path) as connection:
-            connection.execute("SELECT p_match FROM analytics.deliveries_v1 LIMIT 1")
-        return
-
-    from scripts.bootstrap_data import ensure_database
-
-    ensure_database(
-        root=ROOT,
-        csv_path=CSV_PATH,
-        db_path=path,
-        source_url=os.getenv("CRICATLAS_DATA_URL"),
-        expected_sha256=os.getenv("CRICATLAS_DATA_SHA256"),
-        archive_member=os.getenv("CRICATLAS_DATA_ARCHIVE_MEMBER"),
-    )
+    check_multiformat_database(Path(signature[0]))
 
 
 def _service_signature() -> tuple:
-    multi = _multiformat_database_path()
     return (
-        _database_signature(Path(os.getenv("DUCKDB_PATH") or DB_PATH)),
-        _database_signature(multi),
+        _database_signature(_multiformat_database_path()),
         tuple(os.getenv(name, "") for name in (
             "GEMINI_PRO_MODEL", "MULTIFORMAT_PLANNER_ENABLED", "MULTIFORMAT_INVESTIGATION_ENABLED",
             "MULTIFORMAT_PLANNER_MODEL", "MULTIFORMAT_PLANNER_OFFLINE",
             "MULTIFORMAT_INVESTIGATION_MODEL", "MULTIFORMAT_INVESTIGATION_OFFLINE",
-            "CRICATLAS_USE_SHARED_ODI",
         )),
     )
 
@@ -121,9 +92,6 @@ def initialize_services(service_bundle_version: int = SERVICE_BUNDLE_VERSION) ->
 @st.cache_resource(show_spinner=False)
 def _initialize_services_cached(service_bundle_version: int, data_signature: tuple) -> dict[str, Any]:
     del service_bundle_version, data_signature
-    shared = _use_shared_odi()
-    _prepare_odi_database(_multiformat_database_path() if shared else DB_PATH, shared=shared)
-
     from backend.app.bootstrap import get_services
     from backend.app.api.routes.multiformat import get_multiformat_service
 
@@ -135,18 +103,17 @@ def _initialize_services_cached(service_bundle_version: int, data_signature: tup
 def initialize_player_explorer_services(
     service_bundle_version: int = PLAYER_EXPLORER_BUNDLE_VERSION,
 ) -> dict[str, Any]:
-    shared = _use_shared_odi()
-    db_path = _multiformat_database_path() if shared else DB_PATH
-    return _initialize_player_services_cached(service_bundle_version, _database_signature(db_path), shared)
+    return _initialize_player_services_cached(
+        service_bundle_version, _database_signature(_multiformat_database_path())
+    )
 
 
 @st.cache_resource(show_spinner=False)
 def _initialize_player_services_cached(
-    service_bundle_version: int, data_signature: tuple, use_shared_odi: bool
+    service_bundle_version: int, data_signature: tuple
 ) -> dict[str, Any]:
     del service_bundle_version
     db_path = Path(data_signature[0])
-    _prepare_odi_database(db_path, shared=use_shared_odi)
 
     from backend.app.db.repository import AnalyticsRepository
 
@@ -690,6 +657,12 @@ def render_page() -> None:
             LOGGER.exception("Could not download the all-format cricket records")
             st.error("The website could not download the cricket records for all formats. Please reload to try again.")
             st.stop()
+    try:
+        _check_cricket_records(_database_signature(multiformat_path))
+    except Exception:
+        LOGGER.exception("The all-format cricket records are incomplete")
+        st.error("The website needs the prepared cricket file that includes men's ODI records.")
+        st.stop()
 
     with st.sidebar:
         st.markdown("### CricAtlas")

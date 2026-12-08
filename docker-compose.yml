@@ -1,46 +1,17 @@
 services:
-  ingestion:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
-    command:
-      [
-        "python",
-        "scripts/bootstrap_data.py",
-        "--profile-output",
-        "/app/docs/data-profile.md",
-      ]
-    environment:
-      APP_ENV: ${APP_ENV:-development}
-      DUCKDB_PATH: ${DUCKDB_PATH:-/app/data/odi_analytics.duckdb}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_PRO_MODEL: ${GEMINI_PRO_MODEL:-gemini-3.1-pro-preview}
-      USE_SEMANTIC_ANALYTICS_V2: ${USE_SEMANTIC_ANALYTICS_V2:-true}
-      SEMANTIC_V2_DEV_FALLBACK: ${SEMANTIC_V2_DEV_FALLBACK:-false}
-      CRICATLAS_DATA_URL: ${CRICATLAS_DATA_URL:-}
-      CRICATLAS_DATA_SHA256: ${CRICATLAS_DATA_SHA256:-}
-      CRICATLAS_DATA_ARCHIVE_MEMBER: ${CRICATLAS_DATA_ARCHIVE_MEMBER:-}
-    volumes:
-      - ./data:/app/data
-      - ./docs:/app/docs
-    restart: "no"
-
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
     environment:
       APP_ENV: ${APP_ENV:-development}
-      DUCKDB_PATH: ${DUCKDB_PATH:-/app/data/odi_analytics.duckdb}
+      MULTIFORMAT_DUCKDB_PATH: ${MULTIFORMAT_DUCKDB_PATH:-/app/data/cricket_all.duckdb}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_PRO_MODEL: ${GEMINI_PRO_MODEL:-gemini-3.1-pro-preview}
       MULTIFORMAT_PLANNER_ENABLED: ${MULTIFORMAT_PLANNER_ENABLED:-false}
       MULTIFORMAT_INVESTIGATION_ENABLED: ${MULTIFORMAT_INVESTIGATION_ENABLED:-true}
       USE_SEMANTIC_ANALYTICS_V2: ${USE_SEMANTIC_ANALYTICS_V2:-true}
       SEMANTIC_V2_DEV_FALLBACK: ${SEMANTIC_V2_DEV_FALLBACK:-false}
-    depends_on:
-      ingestion:
-        condition: service_completed_successfully
     ports:
       - "8000:8000"
     volumes:

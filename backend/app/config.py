@@ -51,9 +51,9 @@ def _load_repo_env(root: Path) -> None:
             os.environ[key] = value
 
 
-def _resolve_duckdb_path(root: Path) -> Path:
-    configured = os.getenv("DUCKDB_PATH")
-    default_path = root / "data" / "odi_analytics.duckdb"
+def resolve_records_path(root: Path) -> Path:
+    configured = os.getenv("MULTIFORMAT_DUCKDB_PATH")
+    default_path = root / "data" / "cricket_all.duckdb"
     if not configured:
         return default_path
 
@@ -94,7 +94,7 @@ class AppConfig:
         )
         return cls(
             app_env=app_env,
-            duckdb_path=_resolve_duckdb_path(root),
+            duckdb_path=resolve_records_path(root),
             gemini_api_key=os.getenv("GEMINI_API_KEY"),
             gemini_pro_model=_gemini_pro_model(),
             multiformat_planner_enabled=_model_feature_enabled(

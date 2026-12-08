@@ -463,3 +463,18 @@ def test_most_runs_ranks_batters_in_each_lighting_category(repository, db) -> No
     ]
     assert "2005-01-10 to 2025-02-12" in response.summaries[0].body
     assert any("Pure 'night match' is a separate" in note.detail for note in response.evidence_notes)
+
+
+def test_odi_run_leaders_accept_the_explicit_day_night_category(repository, db) -> None:
+    chat, _ = _chat(repository)
+    reply = chat.reply("Who scored the most ODI runs in day games and in day/night games?", history=[])
+    assert reply.query_response.status == EvidenceStatus.supported
+    expected = []
+    for label in ("day match", "day/night match"):
+        leader = db.execute(
+            "SELECT bat, SUM(TRY_CAST(batruns AS INTEGER)) AS runs FROM analytics.deliveries_v1 "
+            "WHERE daynight = ? GROUP BY bat ORDER BY runs DESC LIMIT 1",
+            [label],
+        ).fetchone()
+        expected.append((label, *leader))
+    assert [tuple(row[:3]) for row in reply.query_response.tables[0].rows] == expected

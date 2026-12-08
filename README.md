@@ -27,13 +27,9 @@ leagues, The Hundred and domestic cricket, men's and women's.
   Gender / Format / Competition selector; the Men/Women choice is shared by all four. Formats
   are ODI, Test, T20I, other international T20s, T20 franchise leagues, T20 domestic,
   The Hundred, List A and First-class, following the ICC's official status of each match
-  (see [Data coverage](docs/data-coverage.md) for the rules and which competitions are held). Men's ODIs (the default) use the original ODI
-  database and pages. Every other selection reads the multi-format database and shows
-  wagon wheels when the selected balls have recorded shot directions.
-  It is served read-only at `/api/v2/data`, and the chat answers questions naming other
-  formats or leagues (IPL, Tests, T20Is, BBL, ...) from it, stating the line/length limits;
-  ODI questions keep their existing path.
-- Source dataset expected at `data/odi_bbb-25.csv` (not committed — see below).
+  (see [Data coverage](docs/data-coverage.md) for the rules and which competitions are held).
+  The existing men's ODI screens, the other format selections, chat and the API read
+  the same prepared cricket file. Wagon wheels appear when shot directions are recorded.
 
 ---
 
@@ -42,11 +38,11 @@ leagues, The Hundred and domestic cricket, men's and women's.
 This is the quickest way to run it on your own machine.
 
 ### 0. Get the dataset
-`data/odi_bbb-25.csv` (~464 MB) is **not in git** (intentionally). Get the file
-from Samay and place it at:
+`data/cricket_all.duckdb` stays outside Git. Place an approved build of the
+shared records, including the men's ODI tables, at:
 
 ```text
-data/odi_bbb-25.csv
+data/cricket_all.duckdb
 ```
 
 ### 1. Create the Conda environment
@@ -64,7 +60,7 @@ cd ..
 
 ### 3. (Optional) Configure environment variables
 For a **local run you do NOT need a `.env` file** — the backend defaults are
-correct (`DUCKDB_PATH` resolves to `data/odi_analytics.duckdb`, and a missing
+correct (`MULTIFORMAT_DUCKDB_PATH` defaults to `data/cricket_all.duckdb`, and a missing
 Gemini key just disables grounding/narrative; database answers still work).
 
 Only create one if you want Gemini features:
@@ -75,15 +71,10 @@ copy .env.example .env
 ```
 See [docs/deployment.md](docs/deployment.md) for every variable.
 
-### 4. Generate the analytical DuckDB file
-```powershell
-python ingestion/app/load_odi_csv.py
-python ingestion/app/profile_dataset.py
-```
-This creates `data/odi_analytics.duckdb` (gitignored) and refreshes
-`docs/data-profile.md`.
+See [Nightly cricket refresh](docs/nightly-cricket-refresh.md) for how the
+shared records are prepared.
 
-### 5. Run both services
+### 4. Run both services
 
 The launcher works from a normal shell as long as the named Conda environment
 exists. It deliberately uses Python and Node.js from `odi-analyst-workbench`
@@ -98,13 +89,13 @@ Open `http://localhost:3000`. Health check: `http://localhost:8000/health`.
 
 To run the services separately, use the following commands.
 
-### 6. Run the backend (terminal 1)
+### 5. Run the backend (terminal 1)
 ```powershell
 conda run --no-capture-output -n odi-analyst-workbench python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 ```
 Health check: open `http://localhost:8000/health`.
 
-### 7. Run the frontend (terminal 2)
+### 6. Run the frontend (terminal 2)
 ```powershell
 cd frontend
 npm run dev
@@ -113,12 +104,10 @@ Open `http://localhost:3000`.
 
 ### Copy-paste summary (local)
 ```powershell
-# 0. Place data/odi_bbb-25.csv first, then:
+# 0. Place the approved data/cricket_all.duckdb first, then:
 conda env create -f environment.local.yml
 conda activate odi-analyst-workbench
 cd frontend; npm install; cd ..
-python ingestion/app/load_odi_csv.py
-python ingestion/app/profile_dataset.py
 # both services:
 python scripts/run_local.py
 ```
@@ -131,15 +120,14 @@ For Docker the `.env` file **is required** — `docker compose` reads it.
 
 ```powershell
 copy .env.example .env
-# Add GEMINI_API_KEY if you want Gemini narrative/interpretation. The published
-# ODI dataset downloads automatically when local data is absent.
+# Place the approved data/cricket_all.duckdb first.
+# Add GEMINI_API_KEY if you want Gemini narrative and interpretation.
 docker compose up --build
 ```
 
 The compose stack:
-1. `ingestion` downloads/reuses the source data, builds `data/odi_analytics.duckdb`, and refreshes `docs/data-profile.md`
-2. `backend` serves the FastAPI API on port `8000`
-3. `frontend` serves the Next.js app on port `3000`
+1. `backend` reads the shared records and serves the API on port `8000`
+2. `frontend` serves the Next.js app on port `3000`
 
 Open `http://localhost:3000`.
 
@@ -148,16 +136,11 @@ Open `http://localhost:3000`.
 ## Share and contribute
 
 - **Open-source development:** start with [CONTRIBUTING.md](CONTRIBUTING.md).
-- **Automatic data setup:** Docker and Streamlit share
-  `python scripts/bootstrap_data.py`; see [Data setup](docs/data-setup.md).
+- **Data setup:** see [Nightly cricket refresh](docs/nightly-cricket-refresh.md).
 - **Free hosted demo:** `streamlit_app.py` reuses the Python analytics engine
   without replacing the Next.js product UI; see
   [Streamlit deployment](docs/streamlit-deployment.md).
 - **Licence:** CricAtlas code is available under the [MIT License](LICENSE).
-
-For a fresh clone, the verified publisher dataset downloads automatically.
-Existing installations continue to reuse their local CSV or DuckDB without
-downloading it again. `CRICATLAS_DATA_URL` remains available as an override.
 
 ---
 
@@ -174,7 +157,7 @@ Find your laptop's LAN IP (`ipconfig` → IPv4, e.g. `192.168.1.42`) and open
 | Variable | Required? | Purpose |
 |----------|-----------|---------|
 | `APP_ENV` | no | App mode, usually `development` |
-| `DUCKDB_PATH` | no (local) / set in Docker | Path to the generated DuckDB file; local default is `data/odi_analytics.duckdb` |
+| `MULTIFORMAT_DUCKDB_PATH` | optional | Path to the prepared cricket file. Defaults to `data/cricket_all.duckdb`. |
 | `GEMINI_API_KEY` | optional | Enables Gemini interpretation, grounding, and narrative; DB answers work without it |
 | `GEMINI_PRO_MODEL` | no | One Gemini Pro model for live requests. Defaults to `gemini-3.1-pro-preview`. |
 | `BACKEND_INTERNAL_URL` | no (local) / set in Docker | The one internal URL the Next.js `/api` proxy uses to reach the CricAtlas API; local default `http://127.0.0.1:8000` |

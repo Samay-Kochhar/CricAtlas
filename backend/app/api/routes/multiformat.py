@@ -1,18 +1,13 @@
-"""Read-only API over the multi-format database: /api/v2/data/...
-
-Independent of the ODI chat stack: it has its own database path
-(MULTIFORMAT_DUCKDB_PATH, default data/cricket_all.duckdb) and does not change
-any existing endpoint.
-"""
+"""Read-only API over the shared cricket records: /api/v2/data/..."""
 
 from __future__ import annotations
 
-import os
 from functools import lru_cache
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from backend.app.config import resolve_records_path
 from backend.app.multiformat.service import DeliveryFilter, MultiFormatService
 
 router = APIRouter(prefix="/api/v2/data", tags=["multi-format data"])
@@ -21,8 +16,7 @@ router = APIRouter(prefix="/api/v2/data", tags=["multi-format data"])
 @lru_cache
 def get_multiformat_service() -> MultiFormatService:
     root = Path(__file__).resolve().parents[4]
-    configured = os.getenv("MULTIFORMAT_DUCKDB_PATH")
-    return MultiFormatService(Path(configured) if configured else root / "data" / "cricket_all.duckdb")
+    return MultiFormatService(resolve_records_path(root))
 
 
 def _filter(

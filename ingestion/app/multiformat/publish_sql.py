@@ -240,7 +240,7 @@ SELECT
   d.wides, d.noballs, d.byes, d.legbyes, d.penalty,
   d.wicket_count > 0 AND COALESCE(d.wicket_kind NOT IN ('retired hurt', 'retired not out'), FALSE) AS is_wicket,
   d.wicket_kind, d.player_out, d.player_out_id, d.fielders, d.is_bowler_wicket,
-  d.wicket2_kind, d.player_out2, d.review_by, d.review_decision,
+  d.wicket2_kind, d.player_out2, d.player_out2_id, d.review_by, d.review_decision,
   d.target_runs, d.target_overs, d.declared
 FROM cs.deliveries d
 UNION ALL BY NAME
@@ -251,22 +251,29 @@ SELECT
   sum(CASE WHEN NOT b.is_wide AND NOT b.is_noball THEN 1 ELSE 0 END)
     OVER (PARTITION BY b.fixture_id, b.innings, b.over_1b ORDER BY b.seq) AS legal_ball_in_over,
   b.seq AS innings_delivery_seq, NOT b.is_wide AND NOT b.is_noball AS is_legal,
-  b.batter, pr_bat.cs_id AS batter_id,
+  b.batter, coalesce(pr_bat.cs_id, nullif(b.batter_src_id, '')) AS batter_id,
   NULL AS non_striker, NULL AS non_striker_id,
-  b.bowler, pr_bowl.cs_id AS bowler_id,
-  b.runs_bat AS runs_batter, b.extras AS runs_extras, b.runs_bat + b.extras AS runs_total, FALSE AS non_boundary,
+  b.bowler, coalesce(pr_bowl.cs_id, nullif(b.bowler_src_id, '')) AS bowler_id,
+  b.runs_bat AS runs_batter, b.extras AS runs_extras, b.runs_bat + b.extras AS runs_total,
+  coalesce(b.non_boundary, FALSE) AS non_boundary,
   b.wide_runs AS wides, b.noball_runs AS noballs, b.bye_runs AS byes, b.legbye_runs AS legbyes, NULL::INTEGER AS penalty,
-  b.is_wicket, lower(b.dismissal_type) AS wicket_kind,
+  b.is_wicket AND COALESCE(lower(b.dismissal_type) NOT IN (
+      'retired hurt', 'retired not out', 'retired not out (hurt)', 'not out'), TRUE) AS is_wicket,
+  lower(b.dismissal_type) AS wicket_kind,
   CASE WHEN b.is_wicket THEN COALESCE(
-    (SELECT n.name FROM espn_names n WHERE n.cricinfo_id = b.player_out_src_id), b.batter) END AS player_out,
-  CASE WHEN b.is_wicket THEN pr_out.cs_id END AS player_out_id,
+    (SELECT n.name FROM espn_names n WHERE n.cricinfo_id = b.player_out_src_id),
+    CASE WHEN b.player_out_src_id = b.batter_src_id THEN b.batter END) END AS player_out,
+  CASE WHEN b.is_wicket THEN coalesce(pr_out.cs_id, nullif(b.player_out_src_id, '')) END AS player_out_id,
   NULL AS fielders,
   b.is_wicket AND lower(b.dismissal_type) IN ('bowled', 'caught', 'caught and bowled', 'lbw', 'stumped', 'hit wicket') AS is_bowler_wicket,
   NULL AS wicket2_kind, NULL AS player_out2, NULL AS review_by, NULL AS review_decision,
   -- Afghanistan chased 225 in 50 overs against India on 22 June 2019.
   -- https://www.bcci.tv/matches/1d6ba63d-57e9-4e6e-be3c-f04f056c3543/afghanistan-vs-india
-  CASE WHEN b.fixture_id = '1144510' AND b.innings = 2 THEN 225 END AS target_runs,
-  CASE WHEN b.fixture_id = '1144510' AND b.innings = 2 THEN 50::FLOAT END AS target_overs,
+  CASE WHEN b.fixture_id = '1144510' AND b.innings = 2 THEN 225
+       WHEN b.innings = 2 THEN b.target_runs END AS target_runs,
+  CASE WHEN b.fixture_id = '1144510' AND b.innings = 2 THEN 50::FLOAT
+       WHEN b.innings = 2 AND b.target_runs IS NOT NULL AND b.target_balls BETWEEN 1 AND 300
+       THEN (b.target_balls // 6) + (b.target_balls % 6) / 10.0 END AS target_overs,
   FALSE AS declared
 FROM enrich.balls b
 LEFT JOIN player_resolved pr_bat ON pr_bat.fam = 'espn' AND pr_bat.src_id IS NOT DISTINCT FROM b.batter_src_id AND pr_bat.nm IS NOT DISTINCT FROM b.batter
@@ -552,7 +559,10 @@ FROM excluded_matches x LEFT JOIN extra_matches e USING (match_id);
 CREATE OR REPLACE TEMP TABLE espn_ll AS
 
   SELECT l.match_id, l.innings_no, l.innings_delivery_seq, b.length, b.line, b.shot, b.control_raw,
-         b.wagon_x, b.wagon_y, b.wagon_zone
+         b.wagon_x, b.wagon_y, b.wagon_zone,
+         b.fixture_id AS historical_match_id, b.over_1b AS historical_over,
+         b.batter_src_id, b.bowler_src_id, b.runs_bat, b.extras,
+         b.predicted_score, b.win_probability
   FROM ll_link l JOIN enrich.balls b USING (src, fixture_id, innings, seq) WHERE l.src = 'espn';
 CREATE OR REPLACE TEMP TABLE feed_ll AS
   SELECT l.match_id, l.innings_no, l.innings_delivery_seq, l.src AS feed_src, l.align_score,
@@ -588,6 +598,14 @@ SELECT
   f.length AS length_aucb, f.line AS line_aucb, f.shot AS shot_aucb,
   e.length AS length_espn, e.line AS line_espn, e.shot AS shot_espn,
   e.wagon_x, e.wagon_y, e.wagon_zone, f.shot_angle, f.shot_magnitude, f.fielding_position,
+  CASE WHEN d.score_source = 'espn' OR (d.match_id = e.historical_match_id
+    AND d.over_no + 1 = e.historical_over AND pb.cricinfo_id = e.batter_src_id
+    AND pw.cricinfo_id = e.bowler_src_id AND d.runs_batter = e.runs_bat AND d.runs_extras = e.extras)
+    THEN e.predicted_score END AS historical_predicted_score,
+  CASE WHEN d.score_source = 'espn' OR (d.match_id = e.historical_match_id
+    AND d.over_no + 1 = e.historical_over AND pb.cricinfo_id = e.batter_src_id
+    AND pw.cricinfo_id = e.bowler_src_id AND d.runs_batter = e.runs_bat AND d.runs_extras = e.extras)
+    THEN e.win_probability END AS historical_win_probability,
   f.air_controlled, f.air_not_controlled,
   f.align_score AS feed_align_score, COALESCE(f.filled_from_commentary, FALSE) AS feed_filled_from_commentary,
   f.commentary

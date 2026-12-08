@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.app.cricket_analytics.cricket_definitions import (
+    boundary_predicate,
     BOWLER_WICKET_PREDICATE,
     LEFT_HAND_WAGON_LABELS,
     LEGAL_BALL_PREDICATE,
@@ -407,7 +408,7 @@ class AnalyticsRepository:
               SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 THEN 1 ELSE 0 END) AS balls_faced,
               SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 THEN TRY_CAST(batruns AS INTEGER) ELSE 0 END) AS runs_scored,
               SUM(CASE WHEN is_batter_dismissal THEN 1 ELSE 0 END) AS dismissals,
-              SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+              SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
               SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
               AVG(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 THEN TRY_CAST(control AS DOUBLE) ELSE NULL END) AS avg_control
             FROM batting_events_v1
@@ -471,7 +472,7 @@ class AnalyticsRepository:
               COUNT(*) AS delivery_rows,
               SUM(TRY_CAST(bowlruns AS INTEGER)) AS runs_conceded,
               SUM(CASE WHEN {bowler_wicket_predicate} THEN 1 ELSE 0 END) AS wickets,
-              SUM(CASE WHEN {legal_ball_predicate} AND TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+              SUM(CASE WHEN {legal_ball_predicate} AND {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
               SUM(CASE WHEN {legal_ball_predicate} AND TRY_CAST(bowlruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls
             FROM analytics.deliveries_v1
             """
@@ -584,13 +585,13 @@ class AnalyticsRepository:
               SUM(CASE WHEN d.bat = ? THEN 1 ELSE 0 END) AS balls_faced,
               SUM(CASE WHEN d.bat = ? THEN TRY_CAST(d.batruns AS INTEGER) ELSE 0 END) AS runs_scored,
               SUM(CASE WHEN d.bat = ? AND TRY_CAST(d.batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS batter_dot_balls,
-              SUM(CASE WHEN d.bat = ? AND TRY_CAST(d.batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundaries,
+              SUM(CASE WHEN d.bat = ? AND {boundary_predicate('d')} THEN 1 ELSE 0 END) AS boundaries,
               SUM(CASE WHEN d.bowl = ? AND {legal_ball_predicate} THEN 1 ELSE 0 END) AS balls_bowled,
               SUM(CASE WHEN d.bowl = ? THEN 1 ELSE 0 END) AS delivery_rows,
               SUM(CASE WHEN d.bowl = ? THEN TRY_CAST(d.bowlruns AS INTEGER) ELSE 0 END) AS runs_conceded,
               SUM(CASE WHEN d.bowl = ? AND {bowler_wicket_predicate} THEN 1 ELSE 0 END) AS wickets,
               SUM(CASE WHEN d.bowl = ? AND {legal_ball_predicate} AND TRY_CAST(d.bowlruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS bowler_dot_balls,
-              SUM(CASE WHEN d.bowl = ? AND {legal_ball_predicate} AND TRY_CAST(d.batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundaries_conceded
+              SUM(CASE WHEN d.bowl = ? AND {legal_ball_predicate} AND {boundary_predicate('d')} THEN 1 ELSE 0 END) AS boundaries_conceded
             FROM selected_match
             LEFT JOIN analytics.deliveries_v1 d
               ON d.p_match = selected_match.p_match
@@ -730,7 +731,7 @@ class AnalyticsRepository:
               SUM(TRY_CAST(bowlruns AS INTEGER)) AS runs_conceded,
               SUM(CASE WHEN {bowler_wicket_predicate} THEN 1 ELSE 0 END) AS wickets,
               SUM(CASE WHEN {legal_ball_predicate} AND TRY_CAST(bowlruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
-              SUM(CASE WHEN {legal_ball_predicate} AND TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls
+              SUM(CASE WHEN {legal_ball_predicate} AND {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls
             FROM analytics.deliveries_v1
             WHERE bowl = ?
               AND NULLIF(TRIM(CAST(team_bat AS VARCHAR)), '') IS NOT NULL
@@ -801,7 +802,7 @@ class AnalyticsRepository:
               SUM(TRY_CAST(ballfaced AS INTEGER)) AS balls_faced,
               SUM(TRY_CAST(batruns AS INTEGER)) AS runs_scored,
               SUM(CASE WHEN is_batter_dismissal THEN 1 ELSE 0 END) AS dismissals,
-              SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+              SUM(CASE WHEN {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
               SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
               AVG(TRY_CAST(control AS DOUBLE)) AS avg_control
             FROM batting_events_v1
@@ -880,7 +881,7 @@ class AnalyticsRepository:
               SUM(TRY_CAST(bowlruns AS INTEGER)) AS runs_conceded,
               SUM(CASE WHEN {bowler_wicket_predicate} THEN 1 ELSE 0 END) AS wickets,
               SUM(CASE WHEN {legal_ball_predicate} AND TRY_CAST(bowlruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
-              SUM(CASE WHEN {legal_ball_predicate} AND TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls
+              SUM(CASE WHEN {legal_ball_predicate} AND {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls
             FROM analytics.deliveries_v1
             WHERE bowl = ?
               AND NULLIF(TRIM(CAST(ground AS VARCHAR)), '') IS NOT NULL
@@ -984,7 +985,7 @@ class AnalyticsRepository:
               SUM(TRY_CAST(d.ballfaced AS INTEGER)) AS balls_faced,
               SUM(TRY_CAST(d.batruns AS INTEGER)) AS runs_scored,
               SUM(CASE WHEN d.is_batter_dismissal THEN 1 ELSE 0 END) AS dismissals,
-              SUM(CASE WHEN TRY_CAST(d.batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+              SUM(CASE WHEN {boundary_predicate('d')} THEN 1 ELSE 0 END) AS boundary_balls,
               SUM(CASE WHEN TRY_CAST(d.ballfaced AS INTEGER) = 1 AND TRY_CAST(d.batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
               AVG(TRY_CAST(d.control AS DOUBLE)) AS avg_control
             FROM batting_events_v1 d
@@ -1092,7 +1093,7 @@ class AnalyticsRepository:
                   SUM(TRY_CAST(ballfaced AS INTEGER)) AS balls_faced,
                   SUM(TRY_CAST(batruns AS INTEGER)) AS runs_scored,
                   SUM(CASE WHEN is_batter_dismissal THEN 1 ELSE 0 END) AS dismissals,
-                  SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+                  SUM(CASE WHEN {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
                   SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
                   AVG(TRY_CAST(control AS DOUBLE)) AS avg_control
                 FROM batting_events_v1
@@ -1122,7 +1123,7 @@ class AnalyticsRepository:
               COUNT(*) AS balls_faced,
               SUM(TRY_CAST(batruns AS INTEGER)) AS runs_scored,
               SUM(CASE WHEN {OWN_DISMISSAL} THEN 1 ELSE 0 END) AS dismissals,
-              SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+              SUM(CASE WHEN {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
               SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
               AVG(TRY_CAST(control AS DOUBLE)) AS avg_control
             FROM analytics.deliveries_v1
@@ -1155,7 +1156,7 @@ class AnalyticsRepository:
               COUNT(*) AS balls_faced,
               SUM(TRY_CAST(batruns AS INTEGER)) AS runs_scored,
               SUM(CASE WHEN {OWN_DISMISSAL} THEN 1 ELSE 0 END) AS dismissals,
-              SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+              SUM(CASE WHEN {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
               SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
               AVG(TRY_CAST(control AS DOUBLE)) AS avg_control
             FROM analytics.deliveries_v1
@@ -1207,7 +1208,7 @@ class AnalyticsRepository:
                    SUM(TRY_CAST(batruns AS INTEGER)) FILTER (TRY_CAST(ballfaced AS INTEGER) = 1) AS runs_scored,
                    COUNT(*) FILTER (is_batter_dismissal) AS dismissals,
                    COUNT(*) FILTER (TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) = 0) AS dots,
-                   COUNT(*) FILTER (TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) IN (4, 6)) AS boundaries,
+                   COUNT(*) FILTER (TRY_CAST(ballfaced AS INTEGER) = 1 AND {boundary_predicate()}) AS boundaries,
                    COUNT(TRY_CAST(control AS DOUBLE)) FILTER (TRY_CAST(ballfaced AS INTEGER) = 1) AS control_recorded_balls,
                    AVG(TRY_CAST(control AS DOUBLE)) FILTER (TRY_CAST(ballfaced AS INTEGER) = 1) AS avg_control
             FROM batting_events_v1
@@ -1261,7 +1262,7 @@ class AnalyticsRepository:
               SUM(TRY_CAST(bowlruns AS INTEGER)) AS runs_conceded,
               SUM(CASE WHEN {bowler_wicket_predicate} THEN 1 ELSE 0 END) AS wickets,
               SUM(CASE WHEN {legal_ball_predicate} AND TRY_CAST(bowlruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
-              SUM(CASE WHEN {legal_ball_predicate} AND TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls
+              SUM(CASE WHEN {legal_ball_predicate} AND {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls
             FROM analytics.deliveries_v1
             WHERE bowl = ?
               AND TRY_CAST(year AS INTEGER) IS NOT NULL
@@ -1415,7 +1416,7 @@ class AnalyticsRepository:
                 COALESCE(SUM(TRY_CAST(bowlruns AS INTEGER)), 0) AS runs_conceded,
                 SUM(CASE WHEN {BOWLER_WICKET_PREDICATE} THEN 1 ELSE 0 END) AS wickets,
                 SUM(CASE WHEN {LEGAL_BALL_PREDICATE} AND TRY_CAST(bowlruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
-                SUM(CASE WHEN {LEGAL_BALL_PREDICATE} AND TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls
+                SUM(CASE WHEN {LEGAL_BALL_PREDICATE} AND {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls
               FROM analytics.deliveries_v1 WHERE {clauses}
               GROUP BY bowl
             ), rates AS (
@@ -1533,7 +1534,7 @@ class AnalyticsRepository:
                 SUM(TRY_CAST(bowlruns AS INTEGER)) AS runs_conceded,
                 SUM(CASE WHEN {bowler_wicket_predicate} THEN 1 ELSE 0 END) AS wickets,
                 SUM(CASE WHEN {legal_ball_predicate} AND TRY_CAST(bowlruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
-                SUM(CASE WHEN {legal_ball_predicate} AND TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls
+                SUM(CASE WHEN {legal_ball_predicate} AND {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls
               FROM analytics.deliveries_v1
               WHERE NULLIF(TRIM(CAST(bowl AS VARCHAR)), '') IS NOT NULL
             """
@@ -1736,7 +1737,7 @@ class AnalyticsRepository:
                 SUM(TRY_CAST(bowlruns AS INTEGER)) AS runs_conceded,
                 SUM(CASE WHEN {bowler_wicket_predicate} THEN 1 ELSE 0 END) AS wickets,
                 SUM(CASE WHEN {legal_ball_predicate} AND TRY_CAST(bowlruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
-                SUM(CASE WHEN {legal_ball_predicate} AND TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+                SUM(CASE WHEN {legal_ball_predicate} AND {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
                 SUM(CASE WHEN {legal_ball_predicate} AND length = 'YORKER' THEN 1 ELSE 0 END) AS yorker_balls,
                 SUM(CASE WHEN {legal_ball_predicate} AND length = 'YORKER' AND (TRY_CAST(bowlruns AS INTEGER) = 0 OR {bowler_wicket_predicate} OR TRY_CAST(control AS DOUBLE) = 0) THEN 1 ELSE 0 END) AS yorker_successes,
                 SUM(CASE WHEN {legal_ball_predicate} AND TRY_CAST(control AS DOUBLE) = 0 THEN 1 ELSE 0 END) AS false_shots
@@ -1889,7 +1890,7 @@ class AnalyticsRepository:
                 SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 THEN 1 ELSE 0 END) AS balls,
                 SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 THEN TRY_CAST(batruns AS INTEGER) ELSE 0 END) AS runs,
                 SUM(CASE WHEN is_batter_dismissal THEN 1 ELSE 0 END) AS dismissals,
-                SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+                SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
                 SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
                 SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) IN (1, 2, 3) THEN 1 ELSE 0 END) AS rotation_balls,
                 SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(control AS DOUBLE) = 0 THEN 1 ELSE 0 END) AS false_shots
@@ -2126,7 +2127,7 @@ class AnalyticsRepository:
                 COUNT(*) AS balls,
                 SUM(TRY_CAST(batruns AS INTEGER)) AS runs,
                 SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
-                SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+                SUM(CASE WHEN {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
                 SUM(CASE WHEN TRY_CAST(control AS DOUBLE) = 0 THEN 1 ELSE 0 END) AS false_shots
               FROM analytics.deliveries_v1
               WHERE NULLIF(TRIM(CAST(bat AS VARCHAR)), '') IS NOT NULL
@@ -2457,7 +2458,7 @@ class AnalyticsRepository:
                 SUM(TRY_CAST(batruns AS INTEGER)) AS runs,
                 SUM(CASE WHEN {bowler_wicket_predicate} THEN 1 ELSE 0 END) AS dismissals,
                 SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
-                SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+                SUM(CASE WHEN {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
                 SUM(CASE WHEN TRY_CAST(control AS DOUBLE) = 0 THEN 1 ELSE 0 END) AS false_shots
               FROM analytics.deliveries_v1
             """
@@ -2605,7 +2606,7 @@ class AnalyticsRepository:
                 SUM(TRY_CAST(batruns AS INTEGER)) AS runs,
                 SUM(CASE WHEN {bowler_wicket_predicate} THEN 1 ELSE 0 END) AS dismissals,
                 SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
-                SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+                SUM(CASE WHEN {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
                 SUM(CASE WHEN TRY_CAST(control AS DOUBLE) = 0 THEN 1 ELSE 0 END) AS false_shots
               FROM analytics.deliveries_v1
             """
@@ -2720,7 +2721,7 @@ class AnalyticsRepository:
                 SUM(TRY_CAST(batruns AS INTEGER)) AS runs,
                 SUM(CASE WHEN {OWN_DISMISSAL} THEN 1 ELSE 0 END) AS dismissals,
                 SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
-                SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+                SUM(CASE WHEN {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
                 SUM(CASE WHEN TRY_CAST(control AS DOUBLE) = 0 THEN 1 ELSE 0 END) AS false_shots
               FROM analytics.deliveries_v1
               WHERE bat = ?
@@ -2908,13 +2909,13 @@ class AnalyticsRepository:
               COUNT(*) AS balls,
               SUM(TRY_CAST(batruns AS INTEGER)) AS runs,
               SUM(CASE WHEN {OWN_DISMISSAL} THEN 1 ELSE 0 END) AS dismissals,
-              SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+              SUM(CASE WHEN {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
               SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
               SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 1 THEN 1 ELSE 0 END) AS singles,
               SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 2 THEN 1 ELSE 0 END) AS doubles,
               SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 3 THEN 1 ELSE 0 END) AS triples,
-              SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 4 THEN 1 ELSE 0 END) AS fours,
-              SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 6 THEN 1 ELSE 0 END) AS sixes,
+              SUM(CASE WHEN {boundary_predicate(runs=4)} THEN 1 ELSE 0 END) AS fours,
+              SUM(CASE WHEN {boundary_predicate(runs=6)} THEN 1 ELSE 0 END) AS sixes,
               SUM(CASE WHEN {OWN_DISMISSAL} THEN 1 ELSE 0 END) AS wicket_balls,
               AVG(TRY_CAST(control AS DOUBLE)) AS avg_control
             FROM analytics.deliveries_v1
@@ -3058,8 +3059,8 @@ class AnalyticsRepository:
               SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 1 THEN 1 ELSE 0 END) AS singles,
               SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 2 THEN 1 ELSE 0 END) AS doubles,
               SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 3 THEN 1 ELSE 0 END) AS triples,
-              SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 4 THEN 1 ELSE 0 END) AS fours,
-              SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 6 THEN 1 ELSE 0 END) AS sixes,
+              SUM(CASE WHEN {boundary_predicate(runs=4)} THEN 1 ELSE 0 END) AS fours,
+              SUM(CASE WHEN {boundary_predicate(runs=6)} THEN 1 ELSE 0 END) AS sixes,
               SUM(CASE WHEN {OWN_DISMISSAL} THEN 1 ELSE 0 END) AS wicket_balls
             FROM analytics.deliveries_v1
             {where_clause}
@@ -3138,7 +3139,7 @@ class AnalyticsRepository:
               SUM(TRY_CAST(batruns AS INTEGER)) AS runs,
               AVG(TRY_CAST(control AS DOUBLE)) AS avg_control,
               SUM(CASE WHEN {OWN_DISMISSAL} THEN 1 ELSE 0 END) AS dismissals,
-              SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls
+              SUM(CASE WHEN {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls
             FROM analytics.deliveries_v1
             {where_clause}
               AND NULLIF(TRIM(CAST(shot AS VARCHAR)), '') IS NOT NULL
@@ -3268,7 +3269,7 @@ class AnalyticsRepository:
               SUM(TRY_CAST(ballfaced AS INTEGER)) AS balls,
               SUM(TRY_CAST(batruns AS INTEGER)) AS runs_scored,
               SUM(CASE WHEN is_batter_dismissal THEN 1 ELSE 0 END) AS dismissals,
-              SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+              SUM(CASE WHEN {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
               AVG(TRY_CAST(control AS DOUBLE)) AS avg_control,
               SUM(CASE WHEN bowl_kind = 'pace bowler' THEN TRY_CAST(batruns AS INTEGER) ELSE 0 END) AS pace_runs,
               SUM(CASE WHEN bowl_kind = 'pace bowler' THEN 1 ELSE 0 END) AS pace_balls,

@@ -9,6 +9,7 @@ from backend.app.cricket_analytics.dismissal_sql import (
     batting_query_scope,
 )
 from backend.app.cricket_analytics.cricket_definitions import (
+    boundary_predicate,
     BOWLER_WICKET_PREDICATE,
     LEGAL_BALL_PREDICATE,
     phase_case_expression,
@@ -194,10 +195,10 @@ def build_aggregate_query(plan: CricketQueryPlan) -> QueryBuildResult:
                 SUM(CASE WHEN {dismissal_sql} THEN 1 ELSE 0 END) AS dismissals,
                 SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
                 SUM(CASE WHEN {"NOT synthetic_dismissal AND " if batting else ""}{LEGAL_BALL} AND TRY_CAST(bowlruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS bowler_dot_balls,
-                SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) = 4 THEN 1 ELSE 0 END) AS four_count,
-                SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) = 6 THEN 1 ELSE 0 END) AS six_count,
-                SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
-                SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN TRY_CAST(batruns AS INTEGER) ELSE 0 END) AS boundary_runs,
+                SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND {boundary_predicate(runs=4)} THEN 1 ELSE 0 END) AS four_count,
+                SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND {boundary_predicate(runs=6)} THEN 1 ELSE 0 END) AS six_count,
+                SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
+                SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND {boundary_predicate()} THEN TRY_CAST(batruns AS INTEGER) ELSE 0 END) AS boundary_runs,
                 SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(control AS DOUBLE) = 0 THEN 1 ELSE 0 END) AS false_shots,
                 SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(control AS DOUBLE) = 1 THEN 1 ELSE 0 END) AS controlled_balls,
                 SUM(CASE WHEN {"NOT synthetic_dismissal AND " if batting else ""}{LEGAL_BALL} AND length = 'YORKER' THEN 1 ELSE 0 END) AS yorker_balls

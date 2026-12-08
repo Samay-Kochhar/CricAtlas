@@ -129,27 +129,30 @@ def test_shared_odi_reader_uses_player_ids_and_preserves_delivery_events() -> No
             CREATE SCHEMA analytics;
             CREATE TABLE analytics.matches (
                 match_id VARCHAR, balls_per_over INTEGER, scheduled_overs INTEGER,
-                winner VARCHAR, toss_winner VARCHAR, method VARCHAR
+                winner VARCHAR, toss_winner VARCHAR, method VARCHAR, result VARCHAR
             );
-            INSERT INTO analytics.matches VALUES ('match', 6, 50, 'India', 'India', NULL);
+            INSERT INTO analytics.matches VALUES ('match', 6, 50, 'India', 'India', NULL, NULL);
             CREATE TABLE analytics.players (player_id VARCHAR, cricinfo_id VARCHAR, unique_name VARCHAR);
             INSERT INTO analytics.players VALUES ('kohli', '253802', 'V Kohli'), ('bowler', '2', 'Bowler');
             CREATE TABLE analytics.odi_player_display_names (player_id VARCHAR, name VARCHAR);
             INSERT INTO analytics.odi_player_display_names VALUES ('kohli', 'Virat Kohli');
             CREATE TABLE analytics.odi_match_lighting (
-                match_id VARCHAR, daynight VARCHAR, country VARCHAR, gmt_offset VARCHAR
+                match_id VARCHAR, daynight VARCHAR, country VARCHAR, gmt_offset VARCHAR,
+                ground VARCHAR, competition VARCHAR
             );
-            INSERT INTO analytics.odi_match_lighting VALUES ('match', 'day/night match', 'India', NULL);
+            INSERT INTO analytics.odi_match_lighting VALUES ('match', 'day/night match', 'India', NULL, NULL, 'World Cup 2023');
             CREATE TABLE analytics.deliveries AS
             SELECT 'match' AS match_id, 'ODI' AS format, gender, is_super_over,
                    2 AS innings_no, 'India' AS batting_team, 'Australia' AS bowling_team,
                    'kohli' AS batter_id, 'bowler' AS bowler_id, NULL::VARCHAR AS player_out_id,
+                   NULL::VARCHAR AS player_out2_id, NULL::VARCHAR AS player_out2,
+                   225.0 AS historical_predicted_score, 45.0 AS historical_win_probability,
                    'V Kohli' AS batter, 'Bowler' AS bowler, 0 AS over_no, sequence AS delivery_in_over,
                    sequence AS innings_delivery_seq, wides = 0 AND noballs = 0 AS is_legal,
                    runs_batter, wides, noballs, 0 AS byes, 0 AS legbyes, 0 AS penalty,
                    runs_batter + wides + noballs AS runs_total, FALSE AS is_wicket,
                    FALSE AS is_bowler_wicket, NULL::VARCHAR AS wicket_kind, NULL::VARCHAR AS wicket2_kind,
-                   0 AS non_boundary, 225 AS target_runs, 50.0::FLOAT AS target_overs,
+                   sequence = 4 AS non_boundary, 225 AS target_runs, 50.0::FLOAT AS target_overs,
                    DATE '2024-01-01' AS match_date, 2024 AS year, 'Lord''s' AS venue, 'London' AS city,
                    'World Cup' AS competition,
                    'RHB' AS batter_hand, 'RF' AS bowler_style_code, 'pace bowler' AS bowler_kind,
@@ -159,8 +162,9 @@ def test_shared_odi_reader_uses_player_ids_and_preserves_delivery_events() -> No
                 (1, 0, 1, 0, 'male', FALSE),
                 (2, 4, 0, 1, 'male', FALSE),
                 (3, 0, 0, 0, 'male', FALSE),
-                (4, 4, 0, 0, 'female', FALSE),
-                (5, 6, 0, 0, 'male', TRUE)
+                (4, 6, 0, 0, 'male', FALSE),
+                (5, 4, 0, 0, 'female', FALSE),
+                (6, 6, 0, 0, 'male', TRUE)
             ) AS inputs (sequence, runs_batter, wides, noballs, gender, is_super_over);
         """)
 
@@ -175,7 +179,15 @@ def test_shared_odi_reader_uses_player_ids_and_preserves_delivery_events() -> No
             ("Virat Kohli", "0", "1", "1", "0", "300", "225", "India", "day/night match"),
             ("Virat Kohli", "1", "5", "6", "0", "300", "225", "India", "day/night match"),
             ("Virat Kohli", "1", "0", "6", "1", "299", "225", "India", "day/night match"),
+            ("Virat Kohli", "1", "6", "12", "2", "298", "225", "India", "day/night match"),
         ]
         assert db.execute("SELECT DISTINCT ground FROM analytics.deliveries_v1").fetchall() == [
             ("Lord's, London",)
         ]
+        assert db.execute("SELECT DISTINCT competition FROM analytics.deliveries_v1").fetchall() == [
+            ("World Cup 2023",)
+        ]
+        assert db.execute("SELECT outcome, predscore, wprob FROM analytics.deliveries_v1 WHERE ball_id = '0.04'").fetchone() == (
+            "run", "225.0", "45.0"
+        )
+        assert db.execute("SELECT fours, sixes FROM analytics.player_year_batting").fetchone() == (1, 0)

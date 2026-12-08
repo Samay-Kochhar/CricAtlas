@@ -5,25 +5,20 @@
 CricAtlas is packaged for local laptop hosting first. The official full-stack path is Docker Compose:
 
 1. Copy `.env.example` to `.env`
-2. Optionally place the ODI CSV at `data/odi_bbb-25.csv`; otherwise the verified
-   publisher file is downloaded automatically
+2. Place the approved shared cricket file at `data/cricket_all.duckdb`
 3. Run:
 
 ```bash
 docker compose up --build
 ```
 
-The compose stack does three things:
-
-1. `ingestion` reuses existing data or downloads the configured source, then
-   generates `data/odi_analytics.duckdb` and refreshes `docs/data-profile.md`
-2. `backend` serves the FastAPI API on port `8000`
-3. `frontend` serves the Next.js app on port `3000`
+`backend` reads the shared file and serves the API on port `8000`.
+`frontend` serves the Next.js app on port `3000`.
 
 ## Environment Variables
 
 - `APP_ENV`: app mode, usually `development`
-- `DUCKDB_PATH`: backend path to the generated DuckDB file
+- `MULTIFORMAT_DUCKDB_PATH`: path to the prepared cricket file
 - `GEMINI_API_KEY`: optional Gemini API key for grounded external context
 - `GEMINI_PRO_MODEL` selects the Pro model for all live Gemini calls. It defaults to `gemini-3.1-pro-preview`. The app logs a warning when an older model setting disagrees.
 - `BACKEND_INTERNAL_URL`: the one internal URL the Next.js `/api` proxy uses to reach the CricAtlas API (local default `http://127.0.0.1:8000`, `http://backend:8000` in Compose)
@@ -43,9 +38,6 @@ The compose stack does three things:
   - If a different service answers there, it returns the same HTTP 502,
     naming the configured URL.
 - Policy source: `frontend/src/lib/backend-routing.ts`.
-- `CRICATLAS_DATA_URL`: optional direct CSV/ZIP override
-- `CRICATLAS_DATA_SHA256`: optional checksum of the downloaded artifact
-- `CRICATLAS_DATA_ARCHIVE_MEMBER`: CSV path/name inside a multi-file ZIP
 
 ## Local Development Without Docker
 
@@ -67,9 +59,6 @@ The frontend now defaults to same-origin API proxying through Next.js, so LAN/br
 
 ## Notes
 
-- The CSV is intentionally not committed. Fresh clones can download it through
-  the configured source URL; manual placement in `data/` remains supported.
-- The generated DuckDB is also local by default.
-- If ingestion fails, the backend will not become healthy because the derived DuckDB file is required.
+- The prepared DuckDB stays outside Git. See [Nightly cricket refresh](nightly-cricket-refresh.md).
 - The hosted Streamlit demo is separate from the full Next.js application; see
   [streamlit-deployment.md](streamlit-deployment.md).

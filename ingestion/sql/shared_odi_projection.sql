@@ -6,6 +6,8 @@ WITH deliveries AS (
            coalesce(b.cricinfo_id, d.batter_id) AS batting_id,
            coalesce(q.cricinfo_id, d.bowler_id) AS bowling_id,
            coalesce(p.cricinfo_id, d.player_out_id) AS dismissed_id,
+           coalesce(p2.cricinfo_id, d.player_out2_id) AS dismissed2_id,
+           coalesce(p2_name.name, p2.unique_name, d.player_out2) AS dismissed2_name,
            coalesce(b_name.name, b.unique_name, d.batter) AS batting_name,
            coalesce(q_name.name, q.unique_name, d.bowler) AS bowling_name,
            d.runs_total - coalesce(d.byes, 0) - coalesce(d.legbyes, 0)
@@ -18,14 +20,19 @@ WITH deliveries AS (
                WHEN d.target_runs IS NULL THEN NULL
                END
            ELSE m.scheduled_overs * m.balls_per_over END AS ball_limit,
-           m.balls_per_over, m.winner, m.toss_winner, m.method, l.daynight, l.country, l.gmt_offset
+           m.balls_per_over,
+           CASE WHEN m.winner IS NULL AND m.result IN ('tie', 'no result') THEN '-' ELSE m.winner END AS winner,
+           m.toss_winner, m.method, l.daynight, l.country, l.gmt_offset,
+           l.ground AS historical_ground, l.competition AS historical_competition
     FROM analytics.deliveries d
     JOIN analytics.matches m ON d.match_id = m.match_id
     LEFT JOIN analytics.players b ON d.batter_id = b.player_id
     LEFT JOIN analytics.players q ON d.bowler_id = q.player_id
     LEFT JOIN analytics.players p ON d.player_out_id = p.player_id
+    LEFT JOIN analytics.players p2 ON d.player_out2_id = p2.player_id
     LEFT JOIN analytics.odi_player_display_names b_name ON d.batter_id = b_name.player_id
     LEFT JOIN analytics.odi_player_display_names q_name ON d.bowler_id = q_name.player_id
+    LEFT JOIN analytics.odi_player_display_names p2_name ON d.player_out2_id = p2_name.player_id
     LEFT JOIN analytics.odi_match_lighting l ON d.match_id = l.match_id
     WHERE d.format = 'ODI' AND d.gender = 'male' AND NOT d.is_super_over
 ), running AS (
@@ -64,6 +71,7 @@ SELECT match_id AS p_match,
             WHEN wicket_kind = 'retired hurt' THEN 'retired not out (hurt)'
             ELSE wicket_kind END AS dismissal,
        CASE WHEN is_wicket THEN dismissed_id ELSE batting_id END AS p_out,
+       dismissed2_id AS p_out2, dismissed2_name AS player_out2_name, wicket2_kind AS dismissal2,
        CAST(over_no + 1 AS VARCHAR) AS over,
        CAST(coalesce(noballs, 0) AS VARCHAR) AS noball,
        CAST(coalesce(wides, 0) AS VARCHAR) AS wide,
@@ -84,9 +92,9 @@ SELECT match_id AS p_match,
        CASE WHEN chase THEN CAST(target_runs AS VARCHAR) END AS target,
        CAST(ball_limit AS VARCHAR) AS max_balls,
        CAST(match_date AS VARCHAR) AS date, CAST(year AS VARCHAR) AS year,
-       CASE WHEN venue = 'Lord''s' AND city = 'London' THEN 'Lord''s, London'
-            ELSE venue END AS ground,
-       country, winner, toss_winner AS toss, competition,
+       coalesce(historical_ground,
+                CASE WHEN venue = 'Lord''s' AND city = 'London' THEN 'Lord''s, London' ELSE venue END) AS ground,
+       country, winner, toss_winner AS toss, coalesce(historical_competition, competition) AS competition,
        batter_hand AS bat_hand, bowler_style_code AS bowl_style, bowler_kind AS bowl_kind,
        CAST(runs_batter AS VARCHAR) AS batruns,
        CAST(CAST(coalesce(wides, 0) = 0 AS INTEGER) AS VARCHAR) AS ballfaced,
@@ -96,5 +104,6 @@ SELECT match_id AS p_match,
        gmt_offset, CAST(wagon_x AS VARCHAR) AS wagonX,
        CAST(wagon_y AS VARCHAR) AS wagonY, CAST(wagon_zone AS VARCHAR) AS wagonZone,
        line, length, shot, CAST(CAST(in_control AS INTEGER) AS VARCHAR) AS control,
-       NULL::VARCHAR AS predscore, NULL::VARCHAR AS wprob
+       CAST(historical_predicted_score AS VARCHAR) AS predscore,
+       CAST(historical_win_probability AS VARCHAR) AS wprob
 FROM running;

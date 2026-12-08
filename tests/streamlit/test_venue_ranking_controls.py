@@ -16,7 +16,8 @@ def repository(tmp_path):
             """CREATE TABLE analytics.deliveries_v1 (
                 bowl VARCHAR, ground VARCHAR, p_match INTEGER, inns INTEGER,
                 team_bowl VARCHAR, wide INTEGER, noball INTEGER,
-                bowlruns INTEGER, dismissal VARCHAR, batruns INTEGER
+                bowlruns INTEGER, dismissal VARCHAR, batruns INTEGER,
+                outcome VARCHAR GENERATED ALWAYS AS (CASE batruns WHEN 4 THEN 'four' WHEN 6 THEN 'six' ELSE 'run' END)
             )"""
         )
         rows = []

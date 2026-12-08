@@ -60,7 +60,10 @@ def resolve_split(
     split_by, compare_values = split
     lighting_leaders = (
         split_by == "match_lighting"
-        and bool(re.search(r"\b(?:most runs|highest run[- ]scorers?|top run[- ]scorers?)\b", text))
+        and bool(re.search(
+            r"\b(?:most (?:odi |one[- ]day )?runs|(?:highest|top) (?:odi )?run[- ]scorers?)\b",
+            text,
+        ))
         and not re.search(r"\b(?:difference|gap|more runs|fewer runs)\b", text)
     )
     if not lighting_leaders and not _has_split_intent(text, split_by, compare_values):

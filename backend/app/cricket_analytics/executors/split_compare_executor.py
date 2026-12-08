@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from backend.app.cricket_analytics.cricket_definitions import boundary_predicate
 from backend.app.cricket_analytics.dismissal_sql import (
     OWN_DISMISSAL,
     batting_relation_sql,
@@ -436,9 +437,9 @@ def _dot_ball_condition(plan: CricketQueryPlan) -> str:
 
 def _boundary_condition(plan: CricketQueryPlan) -> str:
     if plan.entity == "bowler":
-        return f"{LEGAL_BALL} AND TRY_CAST(batruns AS INTEGER) IN (4, 6)"
+        return f"{LEGAL_BALL} AND {boundary_predicate()}"
     return (
-        "TRY_CAST(ballfaced AS INTEGER) = 1 AND TRY_CAST(batruns AS INTEGER) IN (4, 6)"
+        f"TRY_CAST(ballfaced AS INTEGER) = 1 AND {boundary_predicate()}"
     )
 
 

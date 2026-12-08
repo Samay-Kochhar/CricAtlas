@@ -86,38 +86,39 @@ conda run --no-capture-output -n odi-analyst-workbench python -m pytest tests/st
 2. In Streamlit Community Cloud, create an app from the repository.
 3. Set the entrypoint to `streamlit_app.py`.
 4. Choose a public subdomain such as `cricatlas.streamlit.app` if available.
-5. In **Advanced settings → Secrets**, add the new Gemini key. No data URL is
-   needed for the standard ODI dataset.
-6. Deploy and wait for the first data bootstrap to finish.
+5. In **Advanced settings → Secrets**, set a Gemini key if needed and point
+   `CRICATLAS_RECORDS_MANIFEST` to the approved download manifest on the host.
+6. Deploy once the approved records are available.
 
 The hosted Ask Atlas microphone uses Whisper Base and downloads the model on
 the first recording. The microphone is available without adding a voice setting
 to the app's Streamlit secrets.
 
-The initial start can take several minutes because the server may need to
-download the source CSV and build DuckDB. Later starts reuse the generated file
-when the platform retains it; the bootstrap safely repeats after a clean
-rebuild or storage reset.
+The first start on a fresh host downloads and verifies the prepared file. Later
+starts reuse it while the host retains that file.
 
 ## All-format records on the website
 
-The website automatically downloads the prepared all-format records on its
-first start. It reuses the file on later page changes and starts. If Streamlit
-clears its stored files, the next start downloads them again. No manual file
-copy or data setting is needed for the normal website.
-
-The download is about 116 MiB compressed and becomes a 723 MiB DuckDB file.
-`data/multiformat-download.json` records its fixed address, checksum and expected
-file size. The app checks the download and opens it read-only before making
-it available to chat and all four explorers. An unsuccessful download shows
-a retry message instead of silently offering only ODIs.
-
-Existing files are never overwritten or rebuilt. `MULTIFORMAT_DUCKDB_PATH`
-can point to another prepared copy. The original ODI database remains in use
-for the approved men's ODI pages while the two versions are checked separately.
+Chat and all four explorers use the same prepared cricket file.
+`MULTIFORMAT_DUCKDB_PATH` can point to an existing approved copy.
+For a fresh host, the download manifest must point to a snapshot that includes
+the men's ODI tables. The tracked download manifest describes an older
+snapshot and must be replaced with an approved version before switching the
+public website. The host checks the download and uses the file read-only.
 
 When a prepared file appears or changes, the app refreshes its saved services
 using the file location, modification time and size.
+
+## Protected Vercel preview
+
+The preview stages the committed Streamlit app with
+`python -m scripts.stage_vercel_preview`. Give the CricAtlas Preview
+environment the approved HTTPS download address in
+`CRICATLAS_PREVIEW_RECORDS_URL`, the gzip checksum in
+`CRICATLAS_PREVIEW_RECORDS_SHA256` and the unpacked file size in
+`CRICATLAS_PREVIEW_RECORDS_BYTES`. Keep the download address in the
+preview settings when it grants access to the snapshot. The build downloads
+and verifies the file. The running app opens the unpacked copy in its package.
 
 Chat uses database rules first. When a Gemini key is configured, unanswered
 questions can go to AI investigation. It uses the same `GEMINI_PRO_MODEL`
@@ -133,10 +134,6 @@ Never commit `.streamlit/secrets.toml`. Store the Gemini key only in
 Streamlit's private Secrets panel:
 
 - `GEMINI_API_KEY`
-
-`CRICATLAS_DATA_URL`, `CRICATLAS_DATA_SHA256`, and
-`CRICATLAS_DATA_ARCHIVE_MEMBER` are optional developer overrides. The normal
-deployment uses the verified publisher URL built into the bootstrap script.
 
 The demo can run without Gemini, but interpretation and narrative quality will
 be reduced. Use a dedicated Gemini project with the intended spending cap.

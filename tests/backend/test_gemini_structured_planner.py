@@ -92,6 +92,9 @@ def test_structured_generation_reports_safe_http_status_for_quota_failure(monkey
 
 
 def test_live_chat_prefers_database_rules_and_uses_one_pro_model(monkeypatch, tmp_path, caplog) -> None:
+    import duckdb
+
+    from backend.app.config import AppConfig
     from tests.backend.multiformat_fixture import build_fixture_db
 
     monkeypatch.setenv("APP_ENV", "production")
@@ -102,7 +105,20 @@ def test_live_chat_prefers_database_rules_and_uses_one_pro_model(monkeypatch, tm
     monkeypatch.setenv("GEMINI_PRO_MODEL", "gemini-2.5-flash")
     monkeypatch.setenv("MULTIFORMAT_PLANNER_ENABLED", "true")
     monkeypatch.setenv("MULTIFORMAT_INVESTIGATION_ENABLED", "true")
-    monkeypatch.setenv("MULTIFORMAT_DUCKDB_PATH", str(build_fixture_db(tmp_path)))
+    shared = AppConfig.from_env().duckdb_path
+    fixture = build_fixture_db(tmp_path)
+    with duckdb.connect(str(fixture)) as db:
+        source = str(shared).replace("'", "''")
+        db.execute(f"ATTACH '{source}' AS source (READ_ONLY)")
+        db.execute(
+            "CREATE TABLE analytics.deliveries_v1 AS SELECT * FROM source.analytics.deliveries_v1 "
+            "WHERE bowl = 'Jasprit Bumrah'"
+        )
+        db.execute(
+            "CREATE TABLE analytics.player_lookup AS SELECT * FROM source.analytics.player_lookup "
+            "WHERE player_name = 'Jasprit Bumrah'"
+        )
+    monkeypatch.setenv("MULTIFORMAT_DUCKDB_PATH", str(fixture))
     calls = []
 
     def fake_post(url: str, **kwargs: Any) -> _FakeResponse:

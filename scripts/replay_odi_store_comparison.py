@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 import json
 import logging
 import os
@@ -14,6 +15,7 @@ from unittest.mock import patch
 
 import duckdb
 
+from backend.app.config import AppConfig
 from scripts import odi_correctness_gate, release_regression
 from scripts.compare_odi_stores import DEFAULT_OUTPUT, checked_file, checked_output
 from scripts.replay_planner_capture import captured_responses, replay_case
@@ -23,12 +25,14 @@ from scripts.replay_planner_capture import captured_responses, replay_case
 def replay_session(database: Path, mode: str):
     """Keep the normal chat service and player index warm within one reader mode."""
     open_client = odi_correctness_gate._chat_client
+    app_config = AppConfig.from_env
     with TemporaryDirectory() as scratch, patch.dict(os.environ, {
-        'DUCKDB_PATH': str(database),
         'MULTIFORMAT_DUCKDB_PATH': str(Path(scratch) / 'unused.duckdb'),
         'UNANSWERED_BACKLOG_PATH': str(Path(scratch) / 'unused.jsonl'),
         'CRICATLAS_ASK_FOR_FORMAT': 'false',
-    }), patch('backend.app.config._load_repo_env'):
+    }), patch('backend.app.config._load_repo_env'), patch.object(
+        AppConfig, 'from_env', side_effect=lambda: replace(app_config(), duckdb_path=database)
+    ):
         # Enter lazily inside replay_case so it first installs the recorded model client.
         with ExitStack() as stack:
             client = None

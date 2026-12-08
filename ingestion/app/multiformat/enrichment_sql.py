@@ -220,6 +220,7 @@ e AS (
     e.p_bat AS batter_src_id,
     e.p_bowl AS bowler_src_id,
     TRY_CAST(e.batruns AS INTEGER) AS runs_bat,
+    lower(e.outcome) = 'run' AND try_cast(e.batruns AS INTEGER) IN (4, 6) AS non_boundary,
     TRY_CAST(e.score AS INTEGER) - TRY_CAST(e.batruns AS INTEGER) AS extras,
     COALESCE(TRY_CAST(e.wide AS INTEGER), 0) > 0 AS is_wide,
     COALESCE(TRY_CAST(e.noball AS INTEGER), 0) > 0 AS is_noball,
@@ -253,6 +254,10 @@ e AS (
     NULLIF(TRY_CAST(e.byes AS INTEGER), 0) AS bye_runs,
     NULLIF(TRY_CAST(e.legbyes AS INTEGER), 0) AS legbye_runs,
     e.p_out AS player_out_src_id,
+    CASE WHEN try_cast(e.target AS INTEGER) > 0 THEN try_cast(e.target AS INTEGER) END AS target_runs,
+    CASE WHEN try_cast(e.max_balls AS INTEGER) > 0 THEN try_cast(e.max_balls AS INTEGER) END AS target_balls,
+    CASE WHEN try_cast(e.predscore AS DOUBLE) > 0 THEN try_cast(e.predscore AS DOUBLE) END AS predicted_score,
+    CASE WHEN try_cast(e.wprob AS DOUBLE) BETWEEN 0 AND 100 THEN try_cast(e.wprob AS DOUBLE) END AS win_probability,
     e.toss AS toss_winner, NULL AS toss_decision, e.winner AS match_winner, NULL AS win_type, NULL AS win_margin,
     e.ground AS ground, e.country AS country
   FROM espn_db.analytics.deliveries_v1 e
