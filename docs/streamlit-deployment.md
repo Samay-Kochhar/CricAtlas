@@ -85,7 +85,7 @@ conda run --no-capture-output -n odi-analyst-workbench python -m pytest tests/st
 1. Push the repository to GitHub.
 2. In Streamlit Community Cloud, create an app from the repository.
 3. Set the entrypoint to `streamlit_app.py`.
-4. Choose a public subdomain such as `cricatlas.streamlit.app` if available.
+4. For the existing site, keep its current Streamlit address.
 5. In **Advanced settings → Secrets**, set a Gemini key if needed and point
    `CRICATLAS_RECORDS_MANIFEST` to the approved download manifest on the host.
 6. Deploy once the approved records are available.
@@ -116,9 +116,13 @@ The preview stages the committed Streamlit app with
 environment the approved HTTPS download address in
 `CRICATLAS_PREVIEW_RECORDS_URL`, the gzip checksum in
 `CRICATLAS_PREVIEW_RECORDS_SHA256` and the unpacked file size in
-`CRICATLAS_PREVIEW_RECORDS_BYTES`. Keep the download address in the
-preview settings when it grants access to the snapshot. The build downloads
-and verifies the file. The running app opens the unpacked copy in its package.
+`CRICATLAS_PREVIEW_RECORDS_BYTES` as build settings. A private Vercel Blob
+store connected to Preview lets the build use Vercel's temporary credentials.
+A time-limited HTTPS download address works too. Keep it private if it grants
+access by itself. The build verifies the archive and bundles the unpacked file
+with the app. It also packages Whisper Base so voice can start without fetching
+the model while someone waits for a transcript. Vercel's larger Python package
+support is required for this full preview.
 
 Chat uses database rules first. When a Gemini key is configured, unanswered
 questions can go to AI investigation. It uses the same `GEMINI_PRO_MODEL`

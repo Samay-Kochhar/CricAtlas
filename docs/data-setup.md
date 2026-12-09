@@ -22,9 +22,18 @@ redistribute it in this repository or its container image.
   link. A release can pin a checksum when reproducibility is more important
   than receiving publisher updates automatically.
 
-## Automatic bootstrap
+## Current app and API
 
-The same script is used by Docker and Streamlit:
+Chat and all four explorers read `data/cricket_all.duckdb`. Set
+`MULTIFORMAT_DUCKDB_PATH` to an approved copy in another location. A clean
+Streamlit host can download and verify the file using the manifest at
+`CRICATLAS_RECORDS_MANIFEST`. See the [Streamlit setup](streamlit-deployment.md)
+and the [refresh instructions](nightly-cricket-refresh.md).
+
+## Historical ODI build input
+
+The following script prepares the historical men's ODI file for the shared
+records build and for comparing saved results:
 
 ```bash
 python scripts/bootstrap_data.py
@@ -52,10 +61,10 @@ The URL must return the actual file rather than an HTML download page.
 ## Manual fallback
 
 If the publisher blocks automated downloads, download the file manually and
-place it at `data/odi_bbb-25.csv`. Docker and Streamlit will then skip the
-download and build DuckDB from that file.
+place it at `data/odi_bbb-25.csv`. The historical build script will then skip
+the download and build DuckDB from that file.
 
-## Refreshing data
+## Refreshing the historical input
 
 After the source dataset changes, run:
 
