@@ -123,6 +123,36 @@ def test_nepal_usa_league_two_match_counts_as_an_odi() -> None:
     assert match["match_type"] == "ODM"
 
 
+def test_historical_player_is_searchable_without_a_register_entry(tmp_path) -> None:
+    from backend.app.multiformat.service import MultiFormatService
+    from ingestion.app.multiformat.publish_sql import HISTORICAL_PLAYERS_SQL
+
+    path = tmp_path / "records.duckdb"
+    with duckdb.connect() as db:
+        db.execute(f"ATTACH '{path}' AS out")
+        db.execute("""
+            CREATE SCHEMA out.analytics;
+            CREATE TABLE out.analytics.players (
+                player_id VARCHAR, name VARCHAR, unique_name VARCHAR, cricinfo_id VARCHAR,
+                batting_hand VARCHAR, batting_hand_source VARCHAR, bowling_style_code VARCHAR,
+                bowling_arm VARCHAR, bowling_style_group VARCHAR, bowling_style_source VARCHAR
+            );
+            CREATE TABLE espn_bat AS SELECT '24298' AS cricinfo_id, 'RHB' AS bat_hand;
+            CREATE TABLE espn_bowl AS SELECT 'another' AS cricinfo_id, 'OB' AS bowl_style;
+            CREATE MACRO style_hand(style) AS NULL::VARCHAR;
+            CREATE MACRO espn_style_group(style) AS NULL::VARCHAR;
+            CREATE TABLE backbone AS SELECT 'espn' AS score_source, '24298' AS batter_id,
+                'Ryan Haire' AS batter, NULL::VARCHAR AS bowler_id, NULL::VARCHAR AS bowler,
+                NULL::VARCHAR AS player_out_id, NULL::VARCHAR AS player_out;
+            CREATE TABLE out.analytics.player_match_counts AS SELECT '24298' AS player_id, 1 AS matches;
+        """)
+        db.execute(HISTORICAL_PLAYERS_SQL)
+        db.execute(HISTORICAL_PLAYERS_SQL)
+
+    search = MultiFormatService(path).search_players("Ryan Haire")
+    assert [(row["player_id"], row["batting_hand"], row["matches"]) for row in search] == [("24298", "RHB", 1)]
+
+
 def test_shared_odi_reader_uses_player_ids_and_preserves_delivery_events() -> None:
     with duckdb.connect() as db:
         db.execute("""

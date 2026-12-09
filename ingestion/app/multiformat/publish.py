@@ -8,7 +8,7 @@ from pathlib import Path
 import duckdb
 
 from ingestion.app.multiformat import orphan_alignment
-from ingestion.app.multiformat.publish_sql import BACKBONE_SQL, FINAL_SQL, PLAYERS_SQL
+from ingestion.app.multiformat.publish_sql import BACKBONE_SQL, FINAL_SQL, HISTORICAL_PLAYERS_SQL, PLAYERS_SQL
 
 COVERAGE_SQL = """
 -- A delivery "has line/length" when either canonical field is present.
@@ -206,6 +206,7 @@ def run(conn: duckdb.DuckDBPyConnection, output: Path, sources: Path) -> None:
         conn.execute(PLAYERS_SQL.format(people=sources / "cricsheet" / "people.csv"))
         orphan_alignment.run(conn)
         conn.execute(BACKBONE_SQL.format(names=sources / "cricsheet" / "names.csv"))
+        conn.execute(HISTORICAL_PLAYERS_SQL)
         conn.execute(FINAL_SQL)
         conn.execute((SQL_DIR / "reviewed_odi_fields.sql").read_text(encoding="utf-8"))
         conn.execute(ODI_METADATA_SQL)

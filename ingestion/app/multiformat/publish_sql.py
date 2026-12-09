@@ -86,6 +86,15 @@ CREATE OR REPLACE MACRO style_hand(style) AS
        WHEN regexp_matches(split_part(style, '/', 1), '^(L[FM]|LMF|SLA|LWS)') THEN 'Left'
        ELSE 'Right' END;
 
+CREATE OR REPLACE MACRO espn_style_group(style) AS
+  CASE WHEN regexp_matches(split_part(style, '/', 1), '^R(F|FM|MF|M|SM)?$') THEN 'Right-arm pace'
+       WHEN regexp_matches(split_part(style, '/', 1), '^L(F|FM|MF|M)$') THEN 'Left-arm pace'
+       WHEN split_part(style, '/', 1) = 'OB' THEN 'Right-arm off spin'
+       WHEN split_part(style, '/', 1) IN ('LB', 'LBG') THEN 'Right-arm leg spin'
+       WHEN split_part(style, '/', 1) = 'SLA' THEN 'Left-arm orthodox'
+       WHEN split_part(style, '/', 1) = 'LWS' THEN 'Left-arm wrist spin'
+  END;
+
 -- AUCB hand coding is inverted on every fixture up to 2023-02-26 and correct
 -- from 2023-02-28 (measured: 1,927 and 2,154 fixtures, no exceptions).
 -- Orientation per fixture is read from bowlers whose hand ESPN knows; fixtures
@@ -158,14 +167,7 @@ SELECT player_id, name, unique_name, cricinfo_id,
        espn_bowl_style AS bowling_style_code,
        COALESCE(style_hand(espn_bowl_style), aucb_bowl_hand) AS bowling_arm,
        CASE
-         WHEN espn_bowl_style IS NOT NULL THEN
-           CASE WHEN regexp_matches(split_part(espn_bowl_style, '/', 1), '^R(F|FM|MF|M|SM)?$') THEN 'Right-arm pace'
-                WHEN regexp_matches(split_part(espn_bowl_style, '/', 1), '^L(F|FM|MF|M)$') THEN 'Left-arm pace'
-                WHEN split_part(espn_bowl_style, '/', 1) = 'OB' THEN 'Right-arm off spin'
-                WHEN split_part(espn_bowl_style, '/', 1) IN ('LB', 'LBG') THEN 'Right-arm leg spin'
-                WHEN split_part(espn_bowl_style, '/', 1) = 'SLA' THEN 'Left-arm orthodox'
-                WHEN split_part(espn_bowl_style, '/', 1) = 'LWS' THEN 'Left-arm wrist spin'
-           END
+         WHEN espn_bowl_style IS NOT NULL THEN espn_style_group(espn_bowl_style)
          WHEN aucb_bowl_kind = 'pace' AND aucb_bowl_hand IS NOT NULL THEN aucb_bowl_hand || '-arm pace'
          WHEN aucb_bowl_kind = 'off spin' THEN COALESCE(aucb_bowl_hand, 'Right') || '-arm off spin'
          WHEN aucb_bowl_kind = 'leg spin' THEN 'Right-arm leg spin'
@@ -364,6 +366,37 @@ FROM enrich.orphan_alignment
 UNION ALL
 SELECT b.src || '-' || b.fixture_id, b.innings, b.seq, b.src, b.fixture_id, b.innings, b.seq, NULL
 FROM enrich.balls b WHERE (b.src, b.fixture_id) IN (SELECT (src, fixture_id) FROM feed_only);
+"""
+
+# Some older fixtures have confirmed ESPN player IDs but no Cricsheet register
+# entry. Publish those players so the all-format player pickers and search can
+# show the same people as the men's ODI pages.
+HISTORICAL_PLAYERS_SQL = """
+INSERT INTO out.analytics.players BY NAME
+WITH names AS (
+  SELECT batter_id AS player_id, batter AS player_name FROM backbone WHERE score_source = 'espn'
+  UNION ALL
+  SELECT bowler_id, bowler FROM backbone WHERE score_source = 'espn'
+  UNION ALL
+  SELECT player_out_id, player_out FROM backbone WHERE score_source = 'espn'
+), historical AS (
+  SELECT player_id, min(trim(player_name)) AS player_name
+  FROM names
+  WHERE regexp_full_match(player_id, '[0-9]+') AND nullif(trim(player_name), '') IS NOT NULL
+  GROUP BY player_id
+  HAVING count(DISTINCT trim(player_name)) = 1
+)
+SELECT h.player_id, h.player_name AS name, h.player_name AS unique_name, h.player_id AS cricinfo_id,
+       b.bat_hand AS batting_hand,
+       CASE WHEN b.bat_hand IS NOT NULL THEN 'espn' END AS batting_hand_source,
+       w.bowl_style AS bowling_style_code,
+       style_hand(w.bowl_style) AS bowling_arm,
+       espn_style_group(w.bowl_style) AS bowling_style_group,
+       CASE WHEN w.bowl_style IS NOT NULL THEN 'espn' END AS bowling_style_source
+FROM historical h
+LEFT JOIN espn_bat b ON b.cricinfo_id = h.player_id
+LEFT JOIN espn_bowl w ON w.cricinfo_id = h.player_id
+WHERE NOT EXISTS (SELECT 1 FROM out.analytics.players p WHERE p.player_id = h.player_id);
 """
 
 # --------------------------------------------------------------------------
