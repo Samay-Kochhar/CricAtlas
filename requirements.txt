@@ -1,3 +1,4 @@
+av<19  # Faster Whisper 1.2 uses an audio option removed in PyAV 19.
 duckdb>=1.1.0
 faster-whisper>=1.2,<2
 fastapi>=0.115.0
