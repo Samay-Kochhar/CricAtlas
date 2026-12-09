@@ -488,6 +488,9 @@ def voice_model_size() -> str:
 def load_voice_model(model_size: str, device: str):
     from faster_whisper import WhisperModel
 
+    packaged_base = ROOT / "models" / "whisper-base"
+    if model_size == "base" and (packaged_base / "model.bin").is_file():
+        model_size = str(packaged_base)
     if device == "mps":
         try:
             return WhisperModel(model_size, device=device, compute_type="float16")

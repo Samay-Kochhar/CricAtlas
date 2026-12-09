@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener, install_opener
 
+from huggingface_hub import snapshot_download
+
 from scripts.bootstrap_multiformat import ensure_multiformat_database
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +22,18 @@ class HttpsRedirects(HTTPRedirectHandler):
         if urlsplit(newurl).scheme != "https":
             raise ValueError("The snapshot host redirected outside HTTPS.")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class PreviewBlobAccess(HttpsRedirects):
+    def __init__(self, snapshot_url: str, oidc_token: str) -> None:
+        super().__init__()
+        self.snapshot_url = snapshot_url
+        self.oidc_token = oidc_token
+
+    def https_request(self, request):
+        if request.full_url == self.snapshot_url:
+            request.add_unredirected_header("Authorization", f"Bearer {self.oidc_token}")
+        return request
 
 
 def main() -> None:
@@ -41,7 +55,13 @@ def main() -> None:
     database = ROOT / "data" / "cricket_all.duckdb"
     if database.exists():
         raise SystemExit("Start the preview build with a clean data directory.")
-    install_opener(build_opener(HttpsRedirects()))
+    access = HttpsRedirects()
+    if (urlsplit(url).hostname or "").endswith(".private.blob.vercel-storage.com") and not urlsplit(url).query:
+        oidc_token = os.getenv("VERCEL_OIDC_TOKEN")
+        if not oidc_token:
+            raise SystemExit("The private Blob store must be connected to the Preview build with Vercel OIDC.")
+        access = PreviewBlobAccess(url, oidc_token)
+    install_opener(build_opener(access))
     try:
         with TemporaryDirectory() as work:
             manifest = Path(work) / "preview-records.json"
@@ -53,6 +73,14 @@ def main() -> None:
             ensure_multiformat_database(database, manifest)
     except Exception:
         raise SystemExit("Could not verify the approved cricket snapshot. Check preview storage access and the checksum.") from None
+
+    snapshot_download(
+        "Systran/faster-whisper-base",
+        revision="ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+        allow_patterns=["config.json", "model.bin", "tokenizer.json", "vocabulary.txt"],
+        local_dir=ROOT / "models" / "whisper-base",
+        token=False,
+    )
 
 
 if __name__ == "__main__":

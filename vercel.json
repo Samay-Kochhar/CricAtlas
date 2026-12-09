@@ -5,7 +5,7 @@
   "rewrites": [{ "source": "/", "destination": "/index.html" }],
   "functions": {
     "app.py": {
-      "includeFiles": "{.streamlit/config.toml,streamlit_*.py,data/cricket_all.duckdb,backend/app/**,scripts/bootstrap_*.py}",
+      "includeFiles": "{.streamlit/config.toml,streamlit_*.py,data/cricket_all.duckdb,backend/app/**,scripts/bootstrap_*.py,models/whisper-base/*}",
       "excludeFiles": "public/**"
     }
   },
