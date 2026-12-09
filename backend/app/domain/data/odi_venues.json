@@ -804,15 +804,17 @@
     "display_name": "Marvel Stadium, Melbourne",
     "aliases": [
       "Marvel Stadium, Melbourne",
-      "Docklands Stadium, Melbourne"
+      "Docklands Stadium, Melbourne",
+      "Telstra Dome, Melbourne"
     ],
-    "search_aliases": [],
+    "search_aliases": ["Telstra Dome"],
     "sources": [
-      "https://www.cricket.com.au/tickets/venues/marvel-stadium"
+      "https://www.cricket.com.au/tickets/venues/marvel-stadium",
+      "https://www.marvelstadium.com.au/marvel-stadium-celebrates-25-years"
     ],
-    "verified_on": "2026-10-21",
+    "verified_on": "2026-12-09",
     "status": "verified",
-    "notes": "CA identifies Marvel Stadium at 740 Bourke Street in Docklands, opened in 2000; retain Docklands dataset label.",
+    "notes": "Cricket Australia identifies the venue in Docklands. The stadium confirms that Telstra Dome was one of its former names.",
     "verification_scope": "official_current_listing"
   },
   {

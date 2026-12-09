@@ -978,6 +978,24 @@ def test_non_analytical_turn_does_not_break_the_next_structured_follow_up(
     assert filters["semantic_metric"] == "batting_strike_rate"
 
 
+def test_new_bowling_question_after_batting_answer_does_not_invent_venues(client: TestClient) -> None:
+    first = client.post("/api/chat", json={"message": "How many ODI runs has Virat Kohli scored?"}).json()
+    assert first["query_response"]["status"] == "supported"
+
+    response = client.post(
+        "/api/chat",
+        json={
+            "message": "Show Jasprit Bumrah's ODI bowling economy by phase.",
+            "conversation_state": first["conversation_state"],
+        },
+    )
+    assert response.status_code == 200
+    follow_up = response.json()
+    assert follow_up["query_response"]["status"] == "supported"
+    assert not follow_up["clarification_options"]
+    assert follow_up["query_response"]["interpretation"]["filters"]["bowler"] == "Jasprit Bumrah"
+
+
 def test_ambiguous_venue_follow_up_offers_choices_without_mutating_state(
     client: TestClient,
 ) -> None:
