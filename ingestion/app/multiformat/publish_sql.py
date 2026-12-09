@@ -135,8 +135,10 @@ WITH bowl AS (
   WHERE a.src IN ('aucb', 'odata') AND a.bowler_id IS NOT NULL
 )
 SELECT cs_id,
-       mode(hand) FILTER (hand IS NOT NULL) AS hand,
-       mode(kind) FILTER (kind IS NOT NULL) AS kind,
+       mode(hand ORDER BY hand) FILTER (hand IS NOT NULL) AS hand,
+       -- The two feeds disagree on Onias Bascome. The ICC lists right-arm medium.
+       CASE WHEN cs_id = '94a1827c' THEN 'pace'
+            ELSE mode(kind ORDER BY kind) FILTER (kind IS NOT NULL) END AS kind,
        NULL AS bat_hand
 FROM bowl GROUP BY 1
 UNION ALL
@@ -499,7 +501,10 @@ SELECT
   CASE WHEN src_format IN ('ODI', 'Test', 'T20 International') THEN 'international' ELSE 'club' END AS team_type,
   competition, CAST(year(start_date) AS VARCHAR) AS season, start_date, end_date,
   venue_name(f.ground) AS venue,
-  COALESCE(v.city, (SELECT any_value(m.city) FROM cs.matches m WHERE m.venue = venue_name(f.ground)), f.country) AS city,
+  CASE WHEN venue_name(f.ground) IN ('Kensington Oval', 'Kensington Oval, Bridgetown, Barbados') THEN 'Bridgetown'
+       ELSE COALESCE(v.city,
+                     (SELECT mode(m.city ORDER BY m.city) FROM cs.matches m WHERE m.venue = venue_name(f.ground)),
+                     f.country) END AS city,
   team_name(regexp_replace(team1, ' Men$', '')) AS team1, team_name(regexp_replace(team2, ' Men$', '')) AS team2,
   team_name(regexp_replace(toss_winner, ' Men$', '')) AS toss_winner, lower(toss_decision) AS toss_decision,
   team_name(regexp_replace(match_winner, ' Men$', '')) AS winner,
