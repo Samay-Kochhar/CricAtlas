@@ -2456,7 +2456,8 @@ def _extract_players(question: str, available_players: Sequence[str]) -> list[st
     matches = [
         (match.start(), -len(alias), canonical)
         for alias, canonical in aliases.items()
-        if (match := re.search(rf"(?<!\w){re.escape(alias)}(?:'s)?(?!\w)", lowered))
+        if alias in lowered
+        and (match := re.search(rf"(?<!\w){re.escape(alias)}(?:'s)?(?!\w)", lowered))
         and canonical in available_players
     ]
     ordered: list[str] = []
