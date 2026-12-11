@@ -424,8 +424,8 @@ class SemanticAnalyticsService:
                 detail=(
                     "Counts use the dismissed batter recorded for each dismissal (p_out), so a "
                     "non-striker run out counts for the batter who was run out. Categories are the "
-                    "literal stored dismissal types; the data has no separate caught-and-bowled "
-                    "category and does not record the catcher. 'Retired not out (hurt)' and 'not out' "
+                    "recorded dismissal types. Caught-and-bowled counts include only deliveries "
+                    "that identify it separately. 'Retired not out (hurt)' and 'not out' "
                     "rows are not dismissals. Dismissals are not converted to bowler-credit wickets."
                     + (
                         " Each share divides the category count by all recorded dismissals of the "

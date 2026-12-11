@@ -7,10 +7,8 @@ batter. That includes a non-striker who is run out and excludes a striker whose
 partner was run out. It is independent of bowler-credit wicket attribution,
 which keeps using ``BOWLER_WICKET_PREDICATE``.
 
-Stored categories are literal. The source has no separate caught-and-bowled
-category and no fielder or catcher field, so "caught" means only the stored
-``caught`` category, and caught-and-bowled, caught-behind or fielder-specific
-catches are data limitations rather than silently merged categories.
+Stored categories are literal. Count caught-and-bowled separately where the
+source identifies it. Do not infer the catcher or where the catch was taken.
 """
 
 from __future__ import annotations
@@ -32,6 +30,10 @@ DISMISSAL_TYPE_REGISTRY: dict[str, DismissalTypeDefinition] = {
     for definition in (
         DismissalTypeDefinition("caught", "Caught", r"caught(?: out)?", True),
         DismissalTypeDefinition("bowled", "Bowled", r"bowled", True),
+        DismissalTypeDefinition(
+            "caught and bowled", "Caught and bowled",
+            r"caught[- ](?:and|&|n)[- ]bowled|c ?& ?b", True,
+        ),
         DismissalTypeDefinition(
             "leg before wicket",
             "Leg before wicket",
@@ -71,10 +73,6 @@ BATTER_DISMISSAL_PREDICATE = batter_dismissal_sql(own=False)
 # Detail the source does not record. Asking for it is a data limitation.
 _UNRECORDED_DETAILS: tuple[tuple[str, str], ...] = (
     (
-        r"\bcaught (?:and|&|n) bowled\b|\bc ?& ?b\b",
-        "caught and bowled",
-    ),
-    (
         r"\bcaught (?:behind|at\b|in the (?:deep|slips?|ring|outfield)|"
         r"by (?:the |a )?(?:keeper|wicket[- ]?keeper|fielder|slip))",
         "caught by a particular fielder or position",
@@ -83,12 +81,6 @@ _UNRECORDED_DETAILS: tuple[tuple[str, str], ...] = (
     (r"\bretired\b", "retired"),
 )
 _UNRECORDED_REASON = {
-    "caught and bowled": (
-        "The ODI delivery data stores caught-and-bowled dismissals inside the "
-        "literal 'caught' category and does not record the catcher, so they "
-        "cannot be separated. For the separate caught and bowled dismissal types, "
-        "ask for caught versus bowled."
-    ),
     "caught by a particular fielder or position": (
         "The ODI delivery data records the 'caught' dismissal type but not the "
         "catcher or fielding position."
@@ -163,10 +155,19 @@ def _normalized(text: str) -> str:
 
 
 def _category_mentions(text: str) -> list[tuple[int, str]]:
+    compound = DISMISSAL_TYPE_REGISTRY["caught and bowled"]
+    compound_matches = [
+        match for match in re.finditer(rf"(?<![\w-])(?:{compound.pattern})(?![\w-])", text)
+        if not (_COMPARING.search(text) and match.group() == "caught and bowled")
+    ]
     mentions: list[tuple[int, str]] = []
     for stored, definition in DISMISSAL_TYPE_REGISTRY.items():
+        if stored == compound.stored:
+            mentions.extend((match.start(), stored) for match in compound_matches)
+            continue
         for match in re.finditer(rf"(?<![\w-])(?:{definition.pattern})(?![\w-])", text):
-            mentions.append((match.start(), stored))
+            if not any(compound.start() <= match.start() < compound.end() for compound in compound_matches):
+                mentions.append((match.start(), stored))
     return mentions
 
 
@@ -181,12 +182,7 @@ def requested_dismissal_types(question: str) -> DismissalTypeRequest | None:
     text = _normalized(question)
     unrecorded: list[str] = []
     stripped = text
-    comparing = bool(_COMPARING.search(text))
     for pattern, label in _UNRECORDED_DETAILS:
-        if label == "caught and bowled" and comparing:
-            # "Compare how often X was caught and bowled" lists the two
-            # literal categories; the answer shows each one separately.
-            continue
         if re.search(pattern, stripped):
             unrecorded.append(label)
             stripped = re.sub(pattern, " ", stripped)
@@ -268,11 +264,8 @@ def dismissal_type_mentions(question: str) -> tuple[tuple[str, ...], tuple[str, 
     the dismissal-type meaning ("What about stumped?").
     """
     text = _normalized(question)
-    comparing = bool(_COMPARING.search(text))
     unrecorded: list[str] = []
     for pattern, label in _UNRECORDED_DETAILS:
-        if label == "caught and bowled" and comparing:
-            continue
         if re.search(pattern, text):
             unrecorded.append(label)
             text = re.sub(pattern, " ", text)

@@ -192,7 +192,7 @@ def test_dismissal_type_is_a_registered_dimension_with_literal_categories(db) ->
         ).fetchall()
     }
     assert set(DISMISSAL_TYPE_REGISTRY) == stored - set(NON_DISMISSAL_OUT_VALUES)
-    assert "caught and bowled" not in stored
+    assert "caught and bowled" in stored
     assert {definition.label for definition in DISMISSAL_TYPE_REGISTRY.values()} >= {
         "Caught",
         "Bowled",
@@ -222,7 +222,8 @@ def test_dismissal_type_is_a_registered_dimension_with_literal_categories(db) ->
         ("run-out", "run out"),
         ("stumped", "stumped"),
         ("hit wicket", "hit wicket"),
-        ("caught and bowled", None),
+        ("caught and bowled", "caught and bowled"),
+        ("c & b", "caught and bowled"),
         ("caught behind", None),
         ("retired hurt", None),
         ("dismissed", None),
@@ -262,7 +263,6 @@ def test_each_literal_category_is_counted_separately(repository, db, question, l
 @pytest.mark.parametrize(
     ("question", "fragment"),
     [
-        ("How often was Kohli caught and bowled?", "caught-and-bowled"),
         ("How often was Kohli caught behind?", "catcher"),
     ],
 )
@@ -279,11 +279,21 @@ def test_unrecorded_catch_detail_is_a_targeted_data_limitation(repository, quest
 def test_caught_does_not_silently_merge_caught_and_bowled() -> None:
     request = requested_dismissal_types("How often was Kohli caught and bowled?")
     assert request is not None
-    assert request.categories == ()
-    assert request.unrecorded == ("caught and bowled",)
+    assert request.categories == ("caught and bowled",)
+    assert not request.unrecorded
     # Explicit comparison wording lists the two literal categories instead.
     compared = requested_dismissal_types("Compare how often Kohli was caught and bowled")
     assert compared is not None and compared.categories == ("caught", "bowled")
+
+
+def test_recorded_caught_and_bowled_dismissals_match_the_delivery_rows(repository, db) -> None:
+    chat, _ = _chat(repository)
+    response = chat.reply("How often was Kohli caught and bowled?", history=[]).query_response
+    rows = _rows(response)
+    assert response.status.value == "supported"
+    assert list(rows) == ["Caught and bowled"]
+    expected = _independent_counts(db, "Virat Kohli")["caught and bowled"]
+    assert rows["Caught and bowled"][2] == expected
 
 
 # --- attribution --------------------------------------------------------------------
