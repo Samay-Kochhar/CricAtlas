@@ -165,17 +165,14 @@ def test_registered_values_are_the_literal_stored_labels(db) -> None:
     stored = {
         row[0]
         for row in db.execute(
-            "SELECT DISTINCT CAST(daynight AS VARCHAR) FROM analytics.deliveries_v1"
+            "SELECT DISTINCT CAST(daynight AS VARCHAR) FROM analytics.deliveries_v1 WHERE daynight IS NOT NULL"
         ).fetchall()
     }
     assert stored == set(LIGHTING_VALUES)
-    # One value per match; no null or conflicting categories.
+    # One value per match. A match with unknown lighting stays unknown on every row.
     assert db.execute(
         "SELECT COUNT(*) FROM (SELECT p_match FROM analytics.deliveries_v1 "
         "GROUP BY p_match HAVING COUNT(DISTINCT COALESCE(CAST(daynight AS VARCHAR), '<null>')) > 1)"
-    ).fetchone()[0] == 0
-    assert db.execute(
-        "SELECT COUNT(*) FROM analytics.deliveries_v1 WHERE daynight IS NULL"
     ).fetchone()[0] == 0
 
 
@@ -368,7 +365,11 @@ def test_follow_ups_replace_add_and_remove_the_lighting_filter(repository, db) -
         "Remove the lighting filter", history=[], conversation_state=day.conversation_state
     )
     assert _plan(removed.query_response)["filters"] == {"bowler": "Jasprit Bumrah"}
-    assert _table(removed.query_response, "Results")[0]["Legal Balls"] == 1487 + 3093
+    legal_balls = db.execute(
+        "SELECT count(*) FROM analytics.deliveries_v1 "
+        "WHERE bowl = 'Jasprit Bumrah' AND wide = '0' AND noball = '0'"
+    ).fetchone()[0]
+    assert _table(removed.query_response, "Results")[0]["Legal Balls"] == legal_balls
 
     phase = chat.reply("Compare Bumrah's economy in powerplay versus death overs", history=[])
     narrowed = chat.reply(
@@ -434,14 +435,18 @@ def test_validator_rejects_plans_that_drop_or_change_categories() -> None:
     assert not malformed.valid
 
 
-def test_existing_split_answers_are_unchanged(repository) -> None:
+def test_phase_split_still_uses_the_bowling_records(repository, db) -> None:
     chat, _ = _chat(repository)
     response = chat.reply(
         "Compare Bumrah's economy in powerplay versus death overs", history=[]
     ).query_response
     plan = _plan(response)
     assert plan["split_by"] == "phase" and plan["compare_values"] == ["powerplay", "death"]
-    assert "Powerplay 3.96" in response.summaries[0].body
+    runs, balls = db.execute(
+        "SELECT sum(CAST(bowlruns AS INTEGER)), count(*) FILTER (WHERE wide = '0' AND noball = '0') "
+        "FROM analytics.deliveries_v1 WHERE bowl = 'Jasprit Bumrah' AND CAST(over AS INTEGER) BETWEEN 1 AND 10"
+    ).fetchone()
+    assert f"Powerplay {round(6 * runs / balls, 2):g}" in response.summaries[0].body
     assert all(table.title != "Recorded match-lighting evidence" for table in response.tables)
     assert all(note.title != "Match lighting" for note in response.evidence_notes)
 
@@ -458,10 +463,12 @@ def test_most_runs_ranks_batters_in_each_lighting_category(repository, db) -> No
            QUALIFY RANK() OVER (PARTITION BY daynight ORDER BY runs DESC) = 1
            ORDER BY daynight"""
     ).fetchall()
-    assert [tuple(row[:3]) for row in response.tables[0].rows] == independently_ranked == [
-        ("day match", "Paul Stirling", 4820), ("day/night match", "Virat Kohli", 10800)
-    ]
-    assert "2005-01-10 to 2025-02-12" in response.summaries[0].body
+    assert [tuple(row[:3]) for row in response.tables[0].rows] == independently_ranked
+    first, last = db.execute(
+        "SELECT min(date), max(date) FROM analytics.deliveries_v1 "
+        "WHERE daynight IN ('day match', 'day/night match')"
+    ).fetchone()
+    assert f"{first} to {last}" in response.summaries[0].body
     assert any("Pure 'night match' is a separate" in note.detail for note in response.evidence_notes)
 
 

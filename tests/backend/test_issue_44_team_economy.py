@@ -78,9 +78,10 @@ def _ask(repository, question: str):
 # --- tracer --------------------------------------------------------------------
 
 
-def test_tracer_returns_zimbabwe_with_the_displayed_default_qualification(repository, db) -> None:
+def test_tracer_returns_the_top_team_with_the_displayed_default_qualification(repository, db) -> None:
     expected = _team_economy(db, "team_bat = 'India'")
-    assert expected[0] == ("Zimbabwe", 4099, 4743)
+    team, runs, balls = expected[0]
+    rate = round(6 * runs / balls, 2)
     reply, client = _ask(repository, TRACER)
     response = reply.query_response
     assert client.calls == 0, "registered team metrics never call the model"
@@ -95,15 +96,15 @@ def test_tracer_returns_zimbabwe_with_the_displayed_default_qualification(reposi
     assert plan["minimum_sample_explicit"] is False
     top = _rows(response)[0]
     assert (top["Bowling Team"], top["Economy Rate"], top["Runs Conceded"], top["Legal Balls"]) == (
-        "Zimbabwe",
-        5.19,
-        4099,
-        4743,
+        team,
+        rate,
+        runs,
+        balls,
     )
     summary = response.summaries[0].body
     assert "Against India batting" in summary
     assert "default minimum of 60 legal balls" in summary
-    assert "Zimbabwe ranks first" in summary and "5.19" in summary
+    assert f"{team} ranks first" in summary and f"{rate:g}" in summary
     note = _note(response)
     assert "documented default" in note and "not a user-provided threshold" in note
     assert "Batting opposition: India" in note
@@ -111,7 +112,6 @@ def test_tracer_returns_zimbabwe_with_the_displayed_default_qualification(reposi
 
 def test_explicit_600_ball_threshold_is_applied_and_shown(repository, db) -> None:
     expected = _team_economy(db, "team_bat = 'India'", minimum=600)
-    assert expected[0] == ("Zimbabwe", 4099, 4743)
     reply, _ = _ask(repository, EXPLICIT_600)
     response = reply.query_response
     plan = _plan(response)

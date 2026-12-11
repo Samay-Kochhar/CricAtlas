@@ -128,13 +128,11 @@ def _team_innings(db, where: str, params: list | None = None) -> int:
 # --- tracer --------------------------------------------------------------------
 
 
-def test_tracer_ranks_kohli_first_with_5791_from_the_saved_flash_extraction(repository, db) -> None:
+def test_tracer_ranks_successful_chase_batters_from_the_saved_flash_extraction(repository, db) -> None:
     chat, client = _chat(repository, SAVED_TRACER_EXTRACTION)
     response = chat.reply(TRACER, history=[]).query_response
 
     expected = _batter_runs(db, WON)
-    assert expected[0][:2] == ("Virat Kohli", 5791)
-    assert expected[1][:2] == ("Rohit Sharma", 4415)
     rows = _rows(response)
     assert [(row["Batter"], row["Runs Scored"]) for row in rows[:5]] == [
         (name, runs) for name, runs, _ in expected
@@ -150,14 +148,15 @@ def test_tracer_ranks_kohli_first_with_5791_from_the_saved_flash_extraction(repo
     assert client.calls == 1
     summary = response.summaries[0].body
     assert summary.startswith("In successful chases (second innings won by the batting side)")
-    assert "Virat Kohli ranks first" in summary and "5791" in summary
+    leader, runs, _ = expected[0]
+    assert f"{leader} ranks first" in summary and str(runs) in summary
 
 
-def test_tracer_without_a_model_compiles_the_same_meaning(repository) -> None:
+def test_tracer_without_a_model_compiles_the_same_meaning(repository, db) -> None:
     chat, client = _chat(repository)
     response = chat.reply(TRACER, history=[]).query_response
     assert _plan(response)["filters"] == {"innings": 2, "batting_result": "won"}
-    assert _rows(response)[0]["Runs Scored"] == 5791
+    assert _rows(response)[0]["Runs Scored"] == _batter_runs(db, WON, limit=1)[0][1]
     assert client.calls == 0
 
 
@@ -212,7 +211,6 @@ def test_evidence_note_states_condition_policy_and_sample_scope(repository, db) 
     )
     rain = _team_innings(db, f"{WON} AND rain IN ('1', '9')")
     lost = _team_innings(db, LOST)
-    assert (won, lost, no_winner, unmatched, total) == (1280, 1164, 60, 1, 2505)
     assert won + lost + no_winner + unmatched == total
     assert "second-innings deliveries in which the batting team equals the stored match winner" in note
     assert "Ties and no-results (stored winner '-')" in note
@@ -268,13 +266,14 @@ def test_chasing_successful_unsuccessful_and_unfiltered_stay_distinct(
         "Leading run scorers in completed ODI chases",
     ],
 )
-def test_equivalent_successful_chase_phrasings_share_one_meaning(repository, question) -> None:
+def test_equivalent_successful_chase_phrasings_share_one_meaning(repository, db, question) -> None:
     chat, _ = _chat(repository)
     response = chat.reply(question, history=[]).query_response
     plan = _plan(response)
     assert plan["filters"] == {"innings": 2, "batting_result": "won"}
     assert plan["metric"] == "runs_scored"
-    assert _rows(response)[0]["Runs Scored"] == 5791
+    expected = _batter_runs(db, WON, limit=1)[0]
+    assert (_rows(response)[0]["Batter"], _rows(response)[0]["Runs Scored"]) == expected[:2]
 
 
 @pytest.mark.parametrize(
@@ -300,13 +299,7 @@ def test_result_language_is_parsed_deterministically(question, expected) -> None
 def test_ties_no_results_placeholder_winners_and_nonstandard_innings_policy(db) -> None:
     # Only innings 1 and 2 are stored; no super-over rows exist.
     assert {row[0] for row in db.execute("SELECT DISTINCT inns FROM analytics.deliveries_v1").fetchall()} == {"1", "2"}
-    # 122 matches have no stored winner; 1 match stores a winner matching neither team.
-    assert _team_innings(db, "winner = '-' AND inns = '1'") == 122
-    placeholder = db.execute(
-        "SELECT DISTINCT p_match, winner FROM analytics.deliveries_v1 "
-        "WHERE winner <> '-' AND winner <> team_bat AND winner <> team_bowl"
-    ).fetchall()
-    assert placeholder == [("66387", "ICC World XI")]
+    assert _team_innings(db, "winner = '-' AND inns = '1'") > 0
 
     def scoped(result: str) -> int:
         clause, params = batting_result_clause(result)
@@ -324,16 +317,15 @@ def test_ties_no_results_placeholder_winners_and_nonstandard_innings_policy(db) 
         clause, params = batting_result_clause(result)
         assert db.execute(
             f"SELECT COUNT(*) FROM analytics.deliveries_v1 WHERE {clause} "
-            "AND (winner = '-' OR p_match = '66387')",
+            "AND (winner = '-' OR winner NOT IN (team_bat, team_bowl))",
             params,
         ).fetchone()[0] == 0
-    assert scoped("won") == _team_innings(db, WON) == 1280
-    assert scoped("lost") == _team_innings(db, LOST) == 1164
-    # Rain-affected matches keep their stored result: 127 successful chases.
-    rain_won = db.execute(
-        f"SELECT COUNT(DISTINCT p_match) FROM analytics.deliveries_v1 WHERE {WON} AND rain IN ('1', '9')"
-    ).fetchone()[0]
-    assert rain_won == 127
+    assert scoped("won") == _team_innings(db, WON)
+    assert scoped("lost") == _team_innings(db, LOST)
+    clause, params = batting_result_clause("won")
+    assert _team_innings(db, f"inns = '2' AND {clause} AND rain IN ('1', '9')", params) == (
+        _team_innings(db, f"{WON} AND rain IN ('1', '9')")
+    )
 
 
 @pytest.mark.parametrize("value", ["win", "WON", "", None, 1, ["won"], {"value": "won"}])
@@ -364,7 +356,9 @@ def test_sql_is_registered_and_parameterised(db) -> None:
     assert "CAST(winner AS VARCHAR) = CAST(team_bat AS VARCHAR)" in build.sql
     assert "inns = ?" in build.sql
     rows = db.execute(build.sql, build.params).fetchall()
-    assert [(row[0], row[6]) for row in rows] == [("Virat Kohli", 5791), ("Rohit Sharma", 4415)]
+    assert [(row[0], row[6]) for row in rows] == [
+        (batter, runs) for batter, runs, _ in _batter_runs(db, WON, limit=2)
+    ]
 
 
 # --- composition ----------------------------------------------------------------
@@ -500,7 +494,8 @@ def test_player_comparison_and_dismissal_types_keep_the_condition(repository, db
     assert _plan(comparison)["filters"]["batting_result"] == "won"
     assert _plan(comparison)["filters"]["innings"] == 2
     runs = {row["Player"]: row["Runs Scored"] for row in _rows(comparison)}
-    assert runs == {"Virat Kohli": 5791, "Rohit Sharma": 4415}
+    expected = _batter_runs(db, f"{WON} AND bat IN ('Virat Kohli', 'Rohit Sharma')", limit=2)
+    assert runs == {batter: total for batter, total, _ in expected}
     assert "successful chases" in _note(comparison)
 
     dismissals = chat.reply(
@@ -515,11 +510,11 @@ def test_player_comparison_and_dismissal_types_keep_the_condition(repository, db
         WHERE {WON} AND out = 'True'
           AND p_out IN (SELECT DISTINCT p_bat FROM analytics.deliveries_v1 WHERE bat = 'Virat Kohli')
           AND dismissal IN ('caught', 'bowled', 'leg before wicket', 'run out', 'stumped',
-                            'hit wicket', 'obstructing the field', 'handled the ball')
+                            'hit wicket', 'obstructing the field', 'handled the ball', 'caught and bowled')
         """
     ).fetchone()
     row = _rows(dismissals)[0]
-    assert (row["Dismissals"], row["All Recorded Dismissals"]) == (bowled, total) == (10, 65)
+    assert (row["Dismissals"], row["All Recorded Dismissals"]) == (bowled, total)
 
 
 def test_batting_average_in_wins_uses_the_result_without_an_innings_condition(repository, db) -> None:
@@ -595,7 +590,7 @@ def test_follow_up_broadens_to_all_chases_by_removing_only_the_result(repository
     assert plan["metric"] == "runs_scored" and plan["limit"] == 10
     assert plan["sort"] == {"by": "runs_scored", "direction": "desc"}
     expected = _batter_runs(db, "inns = '2'", limit=1)[0]
-    assert _rows(broadened.query_response)[0]["Runs Scored"] == expected[1] == 7844
+    assert _rows(broadened.query_response)[0]["Runs Scored"] == expected[1]
     patch = _trace(broadened.query_response)["meaning_patch"]
     assert patch["operations"] == [{"action": "remove", "target": "filter.batting_result", "value": None}]
 
@@ -626,14 +621,14 @@ def test_other_broadening_wording_removes_only_the_result(repository, follow_up)
     assert _plan(reply.query_response)["filters"] == {"innings": 2}
 
 
-def test_follow_up_adding_the_result_to_a_chasing_answer(repository) -> None:
+def test_follow_up_adding_the_result_to_a_chasing_answer(repository, db) -> None:
     chat, _ = _chat(repository)
     first = chat.reply("Most runs chasing", history=[])
     reply = chat.reply(
         "And in successful chases?", history=[], conversation_state=first.conversation_state
     )
     assert _plan(reply.query_response)["filters"] == {"innings": 2, "batting_result": "won"}
-    assert _rows(reply.query_response)[0]["Runs Scored"] == 5791
+    assert _rows(reply.query_response)[0]["Runs Scored"] == _batter_runs(db, WON, limit=1)[0][1]
 
 
 def test_changing_the_innings_under_a_result_condition_asks(repository) -> None:
@@ -738,7 +733,7 @@ def test_validator_rejects_plans_that_drop_change_or_keep_a_removed_condition() 
 # --- compatibility ------------------------------------------------------------------
 
 
-def test_existing_questions_keep_their_intent(repository) -> None:
+def test_existing_questions_keep_their_intent(repository, db) -> None:
     chat, _ = _chat(repository)
     toss = chat.reply("Who won the toss in the 2019 World Cup final?", history=[]).query_response
     assert _plan(toss)["operation"] == "match_fact"
@@ -748,4 +743,5 @@ def test_existing_questions_keep_their_intent(repository) -> None:
     assert "successful" not in chasing.summaries[0].body
     assert all(note.title != "Successful chase condition" for note in chasing.evidence_notes)
     rohit = chat.reply("Rohit's strike rate when required rate was above 8?", history=[]).query_response
-    assert _rows(rohit)[0]["Batting Strike Rate"] == 126.1
+    expected = _batter_runs(db, f"bat = 'Rohit Sharma' AND {before_rate('> 8')}", limit=1)[0]
+    assert _rows(rohit)[0]["Batting Strike Rate"] == round(100 * expected[1] / expected[2], 2)

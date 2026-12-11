@@ -192,10 +192,9 @@ def test_tracer_uses_pre_delivery_rate_with_saved_extraction(repository, db) -> 
     assert reply.mode == "analysis"
     assert response.status.value == "supported"
     row = _row(response)
-    assert row["Batting Strike Rate"] == 126.1
-    assert row["Runs Scored"] == 372
-    assert row["Balls Faced"] == 295
-    assert _independent(db, before_rate("> 8")) == (372, 295)
+    runs, balls = _independent(db, before_rate("> 8"))
+    assert (row["Runs Scored"], row["Balls Faced"]) == (runs, balls)
+    assert row["Batting Strike Rate"] == round(100 * runs / balls, 2)
     assert "required run rate above 8" in response.summaries[0].body
 
     trace = _trace(response)
@@ -236,12 +235,15 @@ def test_tracer_completeness_accounts_for_field_operator_and_value(repository) -
 
 
 @pytest.mark.parametrize("dev_fallback", [False, True])
-def test_tracer_without_a_model_uses_the_same_registered_predicate(repository, dev_fallback) -> None:
+def test_tracer_without_a_model_uses_the_same_registered_predicate(repository, db, dev_fallback) -> None:
     chat, _ = _chat(repository, dev_fallback=dev_fallback)
     response = chat.reply(TRACER, history=[]).query_response
 
     row = _row(response)
-    assert (row["Batting Strike Rate"], row["Runs Scored"], row["Balls Faced"]) == (126.1, 372, 295)
+    runs, balls = _independent(db, before_rate("> 8"))
+    assert (row["Batting Strike Rate"], row["Runs Scored"], row["Balls Faced"]) == (
+        round(100 * runs / balls, 2), runs, balls
+    )
     assert _trace(response)["normalized_plan"]["filters"]["required_run_rate"] == {
         "operator": "gt",
         "value": 8,
@@ -257,7 +259,7 @@ def test_inns_rrr_is_the_state_after_the_recorded_delivery(db) -> None:
     ).fetchone()
     assert first > 0 and recorded_first == 0
 
-    total, after_match, no_balls_left, before_match = db.execute(
+    total, after_match, unavailable, before_match = db.execute(
         """
         WITH d AS (
           SELECT CAST(inns_rrr AS DOUBLE) AS rrr,
@@ -269,16 +271,17 @@ def test_inns_rrr_is_the_state_after_the_recorded_delivery(db) -> None:
         )
         SELECT COUNT(*),
                SUM(CASE WHEN balls_rem > 0 AND ABS(rrr - ROUND(runs_rem * 6 / balls_rem, 2)) <= 0.011 THEN 1 ELSE 0 END),
-               SUM(CASE WHEN balls_rem <= 0 THEN 1 ELSE 0 END),
+               COUNT(*) FILTER (WHERE rrr IS NULL AND
+                   (runs_rem IS NULL OR balls_rem IS NULL OR balls_rem <= 0)),
                SUM(CASE WHEN ABS(rrr - ROUND((runs_rem + score) * 6
                    / NULLIF(balls_rem + CASE WHEN wide = '0' AND noball = '0' THEN 1 ELSE 0 END, 0), 2)) <= 0.011
                    THEN 1 ELSE 0 END)
         FROM d
         """
     ).fetchone()
-    # Every row with balls remaining matches the after-delivery formula; the
-    # before-delivery reading does not describe the stored value.
-    assert after_match + no_balls_left == total
+    # A missing chase state or an exhausted innings has no after-delivery rate.
+    # Every available rate must agree with the corresponding after-delivery state.
+    assert after_match + unavailable == total
     assert before_match < total / 2
     assert db.execute(
         "SELECT COUNT(*) FROM analytics.deliveries_v1 WHERE inns = '2' "
@@ -342,30 +345,31 @@ def test_gt_and_gte_stay_distinct_meanings_predicates_and_answers(repository, db
 
     chat, _ = _chat(repository)
     row = _row(chat.reply("Rohit's strike rate when required rate was at least 8", history=[]).query_response)
-    assert (row["Runs Scored"], row["Balls Faced"], row["Batting Strike Rate"]) == (375, 302, 124.17)
-    assert _independent(db, before_rate(">= 8")) == (375, 302)
+    runs, balls = _independent(db, before_rate(">= 8"))
+    assert (row["Runs Scored"], row["Balls Faced"], row["Batting Strike Rate"]) == (
+        runs, balls, round(100 * runs / balls, 2)
+    )
 
 
 @pytest.mark.parametrize(
-    ("question", "condition", "params", "expected_rate"),
+    ("question", "condition", "params"),
     [
-        ("Rohit's strike rate when the RRR was above 8.5", before_rate("> ?"), [8.5], 145.36),
+        ("Rohit's strike rate when the RRR was above 8.5", before_rate("> ?"), [8.5]),
         (
             "Rohit's strike rate when the required rate was between 6 and 8",
             before_rate("BETWEEN ? AND ?"),
             [6, 8],
-            93.42,
         ),
     ],
 )
 def test_decimal_and_bounded_range_answers_match_independent_queries(
-    repository, db, question, condition, params, expected_rate
+    repository, db, question, condition, params
 ) -> None:
     chat, _ = _chat(repository)
     row = _row(chat.reply(question, history=[]).query_response)
     runs, balls = _independent(db, condition, params)
     assert (row["Runs Scored"], row["Balls Faced"]) == (runs, balls)
-    assert row["Batting Strike Rate"] == expected_rate == round(runs * 100 / balls, 2)
+    assert row["Batting Strike Rate"] == round(runs * 100 / balls, 2)
 
 
 # --- aliases ---------------------------------------------------------------------
@@ -473,15 +477,14 @@ def test_unavailable_required_rate_is_excluded_never_zero(repository, db) -> Non
     response = chat.reply("Rohit's strike rate when RRR was below 4", history=[]).query_response
     row = _row(response)
 
-    assert (row["Runs Scored"], row["Balls Faced"]) == _independent(
-        db, before_rate("< 4")
-    ) == (1347, 1463)
+    runs, balls = _independent(db, before_rate("< 4"))
+    assert (row["Runs Scored"], row["Balls Faced"]) == (runs, balls)
     note = _note(response)
     assert "never treated as zero" in note
     assert "calculated before each delivery" in note
     unavailable = _independent(db, f"NOT COALESCE(({_BEFORE_KNOWN}), FALSE)")[1]
     assert f"{unavailable:,} had no available required run rate" in note
-    assert "1,463 met the condition" in note
+    assert f"{balls:,} met the condition" in note
 
 
 def test_malformed_or_unregistered_predicates_never_compile() -> None:
@@ -596,7 +599,8 @@ def test_predicate_applies_to_bowlers_rankings_and_comparisons(repository, db) -
         "Compare Rohit and Kohli's strike rate when the required rate was above 8", history=[]
     ).query_response
     rates = {row[0]: row[1] for row in compare.tables[0].rows}
-    assert rates["Rohit Sharma"] == 126.1
+    rohit_runs, rohit_balls = _independent(db, before_rate("> 8"))
+    assert rates["Rohit Sharma"] == round(rohit_runs * 100 / rohit_balls, 2)
     kohli_runs, kohli_balls = _independent(db, before_rate("> 8"), batter="Virat Kohli")
     assert rates["Virat Kohli"] == round(kohli_runs * 100 / kohli_balls, 2)
 

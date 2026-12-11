@@ -129,7 +129,7 @@ def _independent_counts(db: duckdb.DuckDBPyConnection, batter: str, extra: str =
 # --- tracer ---------------------------------------------------------------------
 
 
-def test_tracer_returns_caught_170_and_bowled_34_from_saved_extraction(repository, db) -> None:
+def test_tracer_returns_caught_and_bowled_counts_from_saved_extraction(repository, db) -> None:
     chat, client = _chat(repository, SAVED_TRACER_EXTRACTION)
     reply = chat.reply(TRACER, history=[])
 
@@ -138,11 +138,9 @@ def test_tracer_returns_caught_170_and_bowled_34_from_saved_extraction(repositor
     assert reply.mode == "analysis"
     assert response.status.value == "supported"
     rows = _rows(response)
-    assert rows["Caught"][2] == 170
-    assert rows["Bowled"][2] == 34
     assert list(rows) == ["Caught", "Bowled"]
     independent = _independent_counts(db, "Virat Kohli")
-    assert (independent["caught"], independent["bowled"]) == (170, 34)
+    assert (rows["Caught"][2], rows["Bowled"][2]) == (independent["caught"], independent["bowled"])
 
     trace = _trace(response)
     plan = trace["normalized_plan"]
@@ -170,12 +168,13 @@ def test_tracer_completeness_accounts_for_both_requested_categories(repository) 
     assert trace["meaning_resolution"]["completeness"]["allows_execution"] is True
 
 
-def test_tracer_without_a_model_uses_the_same_registered_path(repository) -> None:
+def test_tracer_without_a_model_uses_the_same_registered_path(repository, db) -> None:
     chat, _ = _chat(repository)
     response = chat.reply(TRACER, history=[]).query_response
 
     rows = _rows(response)
-    assert (rows["Caught"][2], rows["Bowled"][2]) == (170, 34)
+    independent = _independent_counts(db, "Virat Kohli")
+    assert (rows["Caught"][2], rows["Bowled"][2]) == (independent["caught"], independent["bowled"])
     assert _trace(response)["normalized_plan"]["group_by"] == ["dismissal_type"]
 
 
@@ -255,8 +254,9 @@ def test_each_literal_category_is_counted_separately(repository, db, question, l
     assert response.status.value == "supported"
     rows = _rows(response)
     assert list(rows) == [label]
-    assert rows[label][2] == _independent_counts(db, "Virat Kohli").get(stored, 0)
-    assert rows[label][-1] == 241
+    independent = _independent_counts(db, "Virat Kohli")
+    assert rows[label][2] == independent.get(stored, 0)
+    assert rows[label][-1] == sum(independent.values())
     assert _trace(response)["normalized_plan"]["filters"]["dismissal_type"] == [stored]
 
 
@@ -351,15 +351,15 @@ def test_bowler_named_after_by_is_a_delivery_filter(repository, db) -> None:
     }
     independent = _independent_counts(db, "Virat Kohli", "AND bowl = ?", ["Mitchell Starc"])
     rows = _rows(response)
-    assert rows["Bowled"][2] == independent.get("bowled", 0) == 0
-    assert rows["Bowled"][-1] == sum(independent.values()) == 1
+    assert rows["Bowled"][2] == independent.get("bowled", 0)
+    assert rows["Bowled"][-1] == sum(independent.values())
     assert "on deliveries from Mitchell Starc" in response.summaries[0].body
 
 
 # --- counts, shares and forms -----------------------------------------------------
 
 
-def test_percentage_share_has_an_explicit_denominator(repository) -> None:
+def test_percentage_share_has_an_explicit_denominator(repository, db) -> None:
     chat, _ = _chat(repository)
     response = chat.reply(
         "What share of Kohli's dismissals were caught versus bowled?", history=[]
@@ -375,9 +375,13 @@ def test_percentage_share_has_an_explicit_denominator(repository) -> None:
         "All Recorded Dismissals",
     ]
     rows = _rows(response)
-    assert rows["Caught"][2:] == [170, 70.54, 241]
-    assert rows["Bowled"][2:] == [34, 14.11, 241]
-    assert "70.54% (170 of 241)" in response.summaries[0].body
+    counts = _independent_counts(db, "Virat Kohli")
+    total = sum(counts.values())
+    for label in ("Caught", "Bowled"):
+        count = counts[label.lower()]
+        assert rows[label][2:] == [count, round(100 * count / total, 2), total]
+    caught = counts["caught"]
+    assert f"{round(100 * caught / total, 2):g}% ({caught} of {total})" in response.summaries[0].body
     assert any("all recorded dismissals" in note.detail for note in response.evidence_notes)
     assert response.evidence_notes[-1].title == "Afghanistan coverage"
 
@@ -400,14 +404,15 @@ def test_counts_and_shares_are_distinct_meanings(repository) -> None:
         "Kohli caught or bowled more?",
     ],
 )
-def test_one_player_categorical_comparison_is_not_a_two_player_comparison(repository, question) -> None:
+def test_one_player_categorical_comparison_is_not_a_two_player_comparison(repository, db, question) -> None:
     chat, _ = _chat(repository)
     reply = chat.reply(question, history=[])
 
     assert reply.mode == "analysis"
     assert reply.query_response.status.value == "supported"
     rows = _rows(reply.query_response)
-    assert (rows["Caught"][2], rows["Bowled"][2]) == (170, 34)
+    independent = _independent_counts(db, "Virat Kohli")
+    assert (rows["Caught"][2], rows["Bowled"][2]) == (independent["caught"], independent["bowled"])
 
 
 def test_breakdown_filtered_and_requested_forms_share_the_dimension_path(repository, db) -> None:
@@ -434,17 +439,18 @@ def test_breakdown_filtered_and_requested_forms_share_the_dimension_path(reposit
     assert table_counts == {
         DISMISSAL_TYPE_REGISTRY[key].label: value for key, value in registered.items()
     }
-    assert sum(table_counts.values()) == 241
+    assert sum(table_counts.values()) == sum(independent.values())
 
 
-def test_table_and_narrative_keep_dismissal_language_and_scope(repository) -> None:
+def test_table_and_narrative_keep_dismissal_language_and_scope(repository, db) -> None:
     chat, _ = _chat(repository)
     response = chat.reply(TRACER, history=[]).query_response
 
     body = response.summaries[0].body
     assert body.startswith("Within the ODI database")
-    assert "caught 170 times" in body and "bowled 34 times" in body
-    assert "241 recorded dismissals" in body
+    counts = _independent_counts(db, "Virat Kohli")
+    assert f"caught {counts['caught']} times" in body and f"bowled {counts['bowled']} times" in body
+    assert f"{sum(counts.values())} recorded dismissals" in body
     assert "wicket" not in body.lower()
     assert response.tables[0].columns == [
         "Batter",
@@ -483,9 +489,9 @@ def test_innings_wording_is_a_filter_not_a_single_match(repository, db) -> None:
 
     assert _trace(response)["normalized_plan"]["filters"]["innings"] == 2
     independent = _independent_counts(db, "Virat Kohli", "AND inns = '2'")
-    assert _rows(response)["Caught"][2] == independent["caught"] == 88
+    assert _rows(response)["Caught"][2] == independent["caught"]
     first = chat.reply("How often was Kohli caught in the first innings?", history=[]).query_response
-    assert _rows(first)["Caught"][2] == 82
+    assert _rows(first)["Caught"][2] == _independent_counts(db, "Virat Kohli", " AND inns = '1'")["caught"]
 
 
 # --- completeness ---------------------------------------------------------------
@@ -621,12 +627,12 @@ def test_follow_ups_change_scope_categories_and_counts_versus_shares(repository,
 # --- compatibility -----------------------------------------------------------------
 
 
-def test_existing_dismissal_wicket_and_fielding_answers_are_unchanged(repository) -> None:
+def test_existing_dismissal_wicket_and_fielding_answers_are_unchanged(repository, db) -> None:
     chat, _ = _chat(repository)
 
     total = chat.reply("How many times has Kohli been dismissed?", history=[]).query_response
     assert _trace(total)["normalized_plan"]["group_by"] == ["batter"]
-    assert total.tables[0].rows[0][1] == 241
+    assert total.tables[0].rows[0][1] == sum(_independent_counts(db, "Virat Kohli").values())
 
     matchup = _trace(
         chat.reply("Which bowler gets David Warner out most?", history=[]).query_response
