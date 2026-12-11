@@ -128,7 +128,8 @@ For a public Vercel release, connect the private Blob store to the Production
 environment with Vercel OIDC. Set the approved archive address, checksum and
 unpacked size in `CRICATLAS_RECORDS_URL`, `CRICATLAS_RECORDS_SHA256` and
 `CRICATLAS_RECORDS_BYTES`. The app serves the Streamlit interface on the
-production domain. The archive remains in the private store.
+production domain. The archive remains in the private store. The build removes
+the source commentary from the database it packages with the public app.
 
 Chat uses database rules first. When a Gemini key is configured, unanswered
 questions can go to AI investigation. It uses the same `GEMINI_PRO_MODEL`

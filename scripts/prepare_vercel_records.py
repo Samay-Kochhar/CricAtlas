@@ -10,9 +10,10 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener, install_opener
 
+import duckdb
 from huggingface_hub import snapshot_download
 
-from scripts.bootstrap_multiformat import ensure_multiformat_database
+from scripts.bootstrap_multiformat import check_multiformat_database, ensure_multiformat_database
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,6 +35,20 @@ class PrivateBlobAccess(HttpsRedirects):
         if request.full_url == self.snapshot_url:
             request.add_unredirected_header("Authorization", f"Bearer {self.token}")
         return request
+
+
+def remove_source_commentary(database: Path) -> None:
+    """Keep the calculations and omit source text from the public app's package."""
+    app_records = database.with_name("production-records.duckdb")
+    source_path = str(database).replace("'", "''")
+    target_path = str(app_records).replace("'", "''")
+    with duckdb.connect(config={"threads": 2}) as connection:
+        connection.execute(f"ATTACH '{source_path}' AS archive")
+        connection.execute("ALTER TABLE archive.analytics.deliveries DROP COLUMN IF EXISTS commentary")
+        connection.execute(f"ATTACH '{target_path}' AS app_records")
+        connection.execute("COPY FROM DATABASE archive TO app_records")
+    check_multiformat_database(app_records)
+    app_records.replace(database)
 
 
 def main() -> None:
@@ -80,6 +95,8 @@ def main() -> None:
                 "database_bytes": int(size),
             }))
             ensure_multiformat_database(database, manifest)
+            if environment == "production":
+                remove_source_commentary(database)
     except Exception:
         raise SystemExit("Could not verify the approved cricket snapshot. Check storage access and the checksum.") from None
 
