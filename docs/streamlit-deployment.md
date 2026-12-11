@@ -124,6 +124,12 @@ with the app. It also packages Whisper Base so voice can start without fetching
 the model while someone waits for a transcript. Vercel's larger Python package
 support is required for this full preview.
 
+For a public Vercel release, connect the private Blob store to the Production
+environment with Vercel OIDC. Set the approved archive address, checksum and
+unpacked size in `CRICATLAS_RECORDS_URL`, `CRICATLAS_RECORDS_SHA256` and
+`CRICATLAS_RECORDS_BYTES`. The app serves the Streamlit interface on the
+production domain. The archive remains in the private store.
+
 Chat uses database rules first. When a Gemini key is configured, unanswered
 questions can go to AI investigation. It uses the same `GEMINI_PRO_MODEL`
 as the rest of the app. Set `MULTIFORMAT_INVESTIGATION_ENABLED=false` to

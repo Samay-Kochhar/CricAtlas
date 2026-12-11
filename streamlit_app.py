@@ -686,7 +686,8 @@ def render_page() -> None:
                 st.session_state.pop(VOICE_REVIEW_KEY, None)
                 st.rerun()
         st.divider()
-        st.caption("Private testing deployment")
+        if os.getenv("VERCEL_ENV") != "production":
+            st.caption("Private testing deployment")
         st.caption(
             "Chat and the four explorers cover Tests, ODIs, T20Is, the IPL and other leagues, The Hundred "
             "and domestic cricket, men's and women's, using the shared CricAtlas analytics engine."
