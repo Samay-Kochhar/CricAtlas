@@ -1,4 +1,4 @@
-"""Install the approved shared snapshot in a protected Vercel preview build."""
+"""Install the approved shared snapshot at Vercel build time."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ class HttpsRedirects(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-class PreviewBlobAccess(HttpsRedirects):
+class PrivateBlobAccess(HttpsRedirects):
     def __init__(self, snapshot_url: str, token: str) -> None:
         super().__init__()
         self.snapshot_url = snapshot_url
@@ -37,36 +37,43 @@ class PreviewBlobAccess(HttpsRedirects):
 
 
 def main() -> None:
-    if os.getenv("VERCEL_ENV") != "preview":
-        raise SystemExit("Install preview cricket records only in the Vercel Preview environment.")
+    environment = os.getenv("VERCEL_ENV")
+    if environment not in {"preview", "production"}:
+        raise SystemExit("The cricket records build requires Vercel Preview or Production.")
 
-    url = os.getenv("CRICATLAS_PREVIEW_RECORDS_URL", "")
-    checksum = os.getenv("CRICATLAS_PREVIEW_RECORDS_SHA256", "")
-    size = os.getenv("CRICATLAS_PREVIEW_RECORDS_BYTES", "")
+    prefix = "CRICATLAS_PREVIEW_RECORDS" if environment == "preview" else "CRICATLAS_RECORDS"
+    url = os.getenv(f"{prefix}_URL", "")
+    checksum = os.getenv(f"{prefix}_SHA256", "")
+    size = os.getenv(f"{prefix}_BYTES", "")
+    location = urlsplit(url)
     if (
-        urlsplit(url).scheme != "https"
-        or not urlsplit(url).hostname
+        location.scheme != "https"
+        or not location.hostname
         or not re.fullmatch(r"[a-fA-F0-9]{64}", checksum)
         or not size.isdecimal()
         or int(size) <= 0
     ):
-        raise SystemExit("Configure the approved snapshot's HTTPS URL, gzip SHA-256 and unpacked size for Preview.")
+        raise SystemExit("Configure the approved snapshot's HTTPS URL, gzip SHA-256 and unpacked size.")
+
+    private_blob = location.hostname.endswith(".private.blob.vercel-storage.com") and not location.query
+    if environment == "production" and not private_blob:
+        raise SystemExit("Use the connected private Blob store for the Production cricket records.")
 
     database = ROOT / "data" / "cricket_all.duckdb"
     if database.exists():
-        raise SystemExit("Start the preview build with a clean data directory.")
+        raise SystemExit("Start the Vercel build with a clean data directory.")
     access = HttpsRedirects()
-    if (urlsplit(url).hostname or "").endswith(".private.blob.vercel-storage.com") and not urlsplit(url).query:
+    if private_blob:
         token = os.getenv("BLOB_READ_WRITE_TOKEN")
         if os.getenv("BLOB_STORE_ID"):
             token = os.getenv("VERCEL_OIDC_TOKEN") or token
         if not token:
-            raise SystemExit("Connect the private Blob store to this Preview build.")
-        access = PreviewBlobAccess(url, token)
+            raise SystemExit("Connect the private Blob store to this Vercel environment.")
+        access = PrivateBlobAccess(url, token)
     install_opener(build_opener(access))
     try:
         with TemporaryDirectory() as work:
-            manifest = Path(work) / "preview-records.json"
+            manifest = Path(work) / "records.json"
             manifest.write_text(json.dumps({
                 "url": url,
                 "sha256": checksum.lower(),
@@ -74,7 +81,7 @@ def main() -> None:
             }))
             ensure_multiformat_database(database, manifest)
     except Exception:
-        raise SystemExit("Could not verify the approved cricket snapshot. Check preview storage access and the checksum.") from None
+        raise SystemExit("Could not verify the approved cricket snapshot. Check storage access and the checksum.") from None
 
     snapshot_download(
         "Systran/faster-whisper-base",
