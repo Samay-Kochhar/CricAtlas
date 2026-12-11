@@ -56,7 +56,8 @@ def batting_events_sql(columns=None) -> str:
     # COLUMNS selects available context fields in minimal fixtures as well as production.
     context_select = "COLUMNS('^(" + "|".join(context) + ")$')"
     excluded = ", ".join(repr(value) for value in NON_DISMISSAL_TYPES)
-    return f"""WITH source AS (
+    # Let DuckDB push each branch's filters into the delivery scan.
+    return f"""WITH source AS NOT MATERIALIZED (
         SELECT * FROM analytics.deliveries_v1
         UNION ALL BY NAME
         SELECT NULL::VARCHAR AS p_out2, NULL::VARCHAR AS player_out2_name,

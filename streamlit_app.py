@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-import plotly.graph_objects as go
 import streamlit as st
 
 
@@ -142,6 +141,8 @@ def initialize_matchup_explorer_services() -> dict[str, Any]:
 
 
 def render_chart(chart: Any) -> None:
+    import plotly.graph_objects as go
+
     points = [point for point in chart.series if isinstance(point, dict)]
     labels = [str(point.get("label", "")) for point in points]
     values = [float(point.get("value", 0) or 0) for point in points]
