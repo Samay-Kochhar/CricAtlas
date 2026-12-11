@@ -11,6 +11,12 @@ from backend.app.multiformat.service import DeliveryFilter, _rows
 
 # The user's product vocabulary defines franchise/other leagues as all domestic T20.
 FRANCHISE_GROUP = {"format": "T20 domestic"}
+T20_WORLD_CUP = re.compile(
+    r"\b(?:(?P<division>women|men)'?s\s+(?:\d{4}\s+)?)?(?:t20|twenty20) world cup\b"
+    r"(?!\s+(?:qualif\w*|sub[ -]?regional|africa|americas|asia|east asia|europe))",
+    re.I,
+)
+T20_WORLD_CUP_NAMES = {"male": "ICC Men's T20 World Cup", "female": "ICC Women's T20 World Cup"}
 COMPETITIONS = [
     (r"\bIPL\b|indian premier league", "IPL", "Indian Premier League"),
     (r"\bWPL\b|women'?s premier league", "WPL", "Women's Premier League"),
@@ -401,6 +407,13 @@ class DeterministicPlanner:
             if re.search(r"(?:except|other than|excluding) (?:the )?ipl", q):
                 p.scopes[0].excluded_competitions = ["Indian Premier League"]
         else:
+            for world_cup in T20_WORLD_CUP.finditer(q):
+                division = world_cup.group("division")
+                cup_gender = {"women": "female", "men": "male"}.get(division, gender)
+                competition = T20_WORLD_CUP_NAMES[cup_gender]
+                scope = ScopePlan(label=competition.removeprefix("ICC "), competition=competition, gender=cup_gender)
+                if scope not in p.scopes:
+                    p.scopes.append(scope)
             for pattern, label, competition in COMPETITIONS:
                 if re.search(pattern, q, re.I):
                     p.scopes.append(
