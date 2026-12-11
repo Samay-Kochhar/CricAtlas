@@ -26,6 +26,7 @@ ALIASES = {
     "shreyas iyer": "Shreyas Iyer",
     "shimron hetmyer": "Shimron Hetmyer",
     "rovman powell": "Rovman Powell",
+    "varun chakaravarthy": "Varun Chakravarthy",
 }
 
 

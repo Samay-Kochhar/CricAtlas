@@ -1914,12 +1914,13 @@ class SemanticQueryPlanner:
         return entity, metric, group_by, filters, default_sort
 
     def _extract_player(self, question: str) -> str | None:
-        normalized_question = normalize_name(question)
+        normalized_question = normalize_name(re.sub(r"['’]s\b", "", question))
+        normalized_question = f" {' '.join(normalized_question.split())} "
         for player in self.available_players:
-            if normalize_name(player) in normalized_question:
+            if f" {normalize_name(player)} " in normalized_question:
                 return player
         for alias, canonical in ALIASES.items():
-            if normalize_name(alias) in normalized_question:
+            if f" {normalize_name(alias)} " in normalized_question:
                 result = resolve_player_name(canonical, self.available_players)
                 if result.canonical_name:
                     return result.canonical_name
@@ -1930,13 +1931,14 @@ class SemanticQueryPlanner:
         return None
 
     def _extract_players(self, question: str) -> list[str]:
-        normalized_question = normalize_name(question)
+        normalized_question = normalize_name(re.sub(r"['’]s\b", "", question))
+        normalized_question = f" {' '.join(normalized_question.split())} "
         found: list[str] = []
         for player in self.available_players:
-            if normalize_name(player) in normalized_question and player not in found:
+            if f" {normalize_name(player)} " in normalized_question and player not in found:
                 found.append(player)
         for alias, canonical in ALIASES.items():
-            if normalize_name(alias) in normalized_question:
+            if f" {normalize_name(alias)} " in normalized_question:
                 result = resolve_player_name(canonical, self.available_players)
                 player = result.canonical_name or canonical
                 if player not in found:

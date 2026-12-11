@@ -192,6 +192,7 @@ class TranscriptCatalog:
         # The original ODI reader recognizes common spellings that differ from
         # the all-format player register. Preserve those spellings in a draft.
         self.exact_players.update(_tokens(name) for name in ALIASES.values())
+        self.exact_players.update(_tokens(name) for name in ALIASES if " " in name)
         player_lengths = {key[0] for key in self.player_index}
         self.player_lengths = sorted(player_lengths | {size + 1 for size in player_lengths}, reverse=True)
         self.exact_lengths = sorted(
