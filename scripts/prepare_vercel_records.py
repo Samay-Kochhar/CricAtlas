@@ -25,14 +25,14 @@ class HttpsRedirects(HTTPRedirectHandler):
 
 
 class PreviewBlobAccess(HttpsRedirects):
-    def __init__(self, snapshot_url: str, oidc_token: str) -> None:
+    def __init__(self, snapshot_url: str, token: str) -> None:
         super().__init__()
         self.snapshot_url = snapshot_url
-        self.oidc_token = oidc_token
+        self.token = token
 
     def https_request(self, request):
         if request.full_url == self.snapshot_url:
-            request.add_unredirected_header("Authorization", f"Bearer {self.oidc_token}")
+            request.add_unredirected_header("Authorization", f"Bearer {self.token}")
         return request
 
 
@@ -57,10 +57,12 @@ def main() -> None:
         raise SystemExit("Start the preview build with a clean data directory.")
     access = HttpsRedirects()
     if (urlsplit(url).hostname or "").endswith(".private.blob.vercel-storage.com") and not urlsplit(url).query:
-        oidc_token = os.getenv("VERCEL_OIDC_TOKEN")
-        if not oidc_token:
-            raise SystemExit("The private Blob store must be connected to the Preview build with Vercel OIDC.")
-        access = PreviewBlobAccess(url, oidc_token)
+        token = os.getenv("BLOB_READ_WRITE_TOKEN")
+        if os.getenv("BLOB_STORE_ID"):
+            token = os.getenv("VERCEL_OIDC_TOKEN") or token
+        if not token:
+            raise SystemExit("Connect the private Blob store to this Preview build.")
+        access = PreviewBlobAccess(url, token)
     install_opener(build_opener(access))
     try:
         with TemporaryDirectory() as work:
