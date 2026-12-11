@@ -115,6 +115,8 @@ def test_open_ended_death_over_wording_remains_supported() -> None:
 
 
 def test_two_explicit_over_ranges_compile_as_a_real_split() -> None:
+    from tests.backend.odi_reference import bowler_economy
+
     question = "Compare Bumrah's economy in overs 1–10 with overs 41–50."
     result = _planner().plan(question, QueryTrace(question))
 
@@ -126,8 +128,9 @@ def test_two_explicit_over_ranges_compile_as_a_real_split() -> None:
     assert result.plan.filters == {"bowler": "Jasprit Bumrah"}
 
     config = AppConfig.from_env()
+    repository = AnalyticsRepository(config.duckdb_path)
     response = SemanticAnalyticsService(
-        repository=AnalyticsRepository(config.duckdb_path),
+        repository=repository,
         gemini_client=_UnconfiguredClient(),  # type: ignore[arg-type]
         app_env="development",
     ).answer_question(question)
@@ -135,8 +138,8 @@ def test_two_explicit_over_ranges_compile_as_a_real_split() -> None:
     values = dict(
         zip(response.tables[0].columns, response.tables[0].rows[0], strict=True)
     )
-    assert values["Overs 1 To 10 Value"] == 3.96
-    assert values["Overs 41 To 50 Value"] == 5.78
+    assert values["Overs 1 To 10 Value"] == bowler_economy(repository, "Jasprit Bumrah", 1, 10)[2]
+    assert values["Overs 41 To 50 Value"] == bowler_economy(repository, "Jasprit Bumrah", 41, 50)[2]
 
 
 def test_context_can_replace_and_remove_a_bounded_range() -> None:
@@ -308,6 +311,8 @@ def test_unregistered_metric_cannot_leave_an_executable_partial_plan() -> None:
 def test_priority_question_executes_through_live_chat_with_visible_evidence_scope() -> (
     None
 ):
+    from tests.backend.odi_reference import bowler_economy
+
     config = AppConfig.from_env()
     repository = AnalyticsRepository(config.duckdb_path)
     client = _RangeExtractionClient()
@@ -336,9 +341,9 @@ def test_priority_question_executes_through_live_chat_with_visible_evidence_scop
     assert response.interpretation.filters["over_range"] == [41, 50]
     row = response.tables[0].rows[0]
     values = dict(zip(response.tables[0].columns, row, strict=True))
-    assert values["Economy Rate"] == 5.78
-    assert values["Runs Conceded"] == 1081
-    assert values["Legal Balls"] == 1123
+    assert (values["Runs Conceded"], values["Legal Balls"], values["Economy Rate"]) == bowler_economy(
+        repository, "Jasprit Bumrah", 41, 50
+    )
     assert "inclusive overs 41–50" in response.summaries[0].body
     trace = json.loads(
         next(

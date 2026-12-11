@@ -61,6 +61,17 @@ def test_bowler_boundaries_per_100_uses_boundary_percentage_over_balls_faced() -
     assert percentage == round(boundary_balls / balls_faced * 100, 2)
 
 
+def _bumrah_boundary_reference(repository):
+    boundaries, balls, matches = repository._fetchone(
+        """
+        SELECT count(*) FILTER (WHERE batruns IN ('4', '6') AND outcome <> 'run' AND ballfaced = '1'),
+               count(*) FILTER (WHERE ballfaced = '1'), count(DISTINCT p_match)
+        FROM analytics.deliveries_v1 WHERE bowl = 'Jasprit Bumrah'
+        """
+    )
+    return ["Jasprit Bumrah", round(100 * boundaries / balls, 2), boundaries, balls, matches]
+
+
 def test_boundary_percentage_conceded_by_player_uses_bowling_record() -> None:
     service = SemanticAnalyticsService(
         repository=AnalyticsRepository(AppConfig.from_env().duckdb_path),
@@ -78,7 +89,7 @@ def test_boundary_percentage_conceded_by_player_uses_bowling_record() -> None:
     assert response.status.value == "supported"
     assert plan["entity"] == "bowler"
     assert plan["filters"] == {"bowler": "Jasprit Bumrah"}
-    assert response.tables[0].rows[0] == ["Jasprit Bumrah", 8.81, 405, 4599, 88]
+    assert response.tables[0].rows[0] == _bumrah_boundary_reference(service.repository)
 
 
 def test_legacy_gemini_boundary_rate_plan_normalizes_to_boundary_percentage() -> None:
@@ -131,4 +142,4 @@ def test_conceded_wording_repairs_incorrect_gemini_batter_plan() -> None:
     assert plan["entity"] == "bowler"
     assert plan["group_by"] == ["bowler"]
     assert plan["filters"] == {"bowler": "Jasprit Bumrah"}
-    assert response.tables[0].rows[0] == ["Jasprit Bumrah", 8.81, 405, 4599, 88]
+    assert response.tables[0].rows[0] == _bumrah_boundary_reference(service.repository)

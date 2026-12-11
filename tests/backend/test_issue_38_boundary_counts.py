@@ -85,6 +85,20 @@ def _planner() -> SemanticQueryPlanner:
     )
 
 
+def _kohli_boundary_totals() -> tuple[int, int, int]:
+    repository = AnalyticsRepository(AppConfig.from_env().duckdb_path)
+    return repository._fetchone(
+        """
+        SELECT count(*) FILTER (WHERE runs_batter = 4 AND NOT non_boundary),
+               count(*) FILTER (WHERE runs_batter = 6 AND NOT non_boundary),
+               sum(runs_batter)
+        FROM analytics.deliveries
+        WHERE format = 'ODI' AND gender = 'male' AND NOT is_super_over
+          AND coalesce(wides, 0) = 0 AND batter_id = 'ba607b88'
+        """
+    )
+
+
 def test_kohli_six_count_executes_end_to_end_with_database_evidence() -> None:
     reply = _chat().reply("How many sixes has Virat Kohli hit?", history=[])
 
@@ -100,9 +114,9 @@ def test_kohli_six_count_executes_end_to_end_with_database_evidence() -> None:
         "Balls Faced",
         "Matches",
     ]
-    assert response.tables[0].rows[0][1] == 154
+    assert response.tables[0].rows[0][1] == _kohli_boundary_totals()[1]
     assert response.summaries[0].body.startswith("In ODIs,")
-    assert "154" in response.summaries[0].body
+    assert str(_kohli_boundary_totals()[1]) in response.summaries[0].body
     trace = json.loads(
         next(
             note.detail
@@ -130,8 +144,8 @@ def test_kohli_four_count_executes_through_the_same_evidence_path() -> None:
         "Balls Faced",
         "Matches",
     ]
-    assert response.tables[0].rows[0][1] == 1309
-    assert "hit 1309 fours" in response.summaries[0].body
+    assert response.tables[0].rows[0][1] == _kohli_boundary_totals()[0]
+    assert f"hit {_kohli_boundary_totals()[0]} fours" in response.summaries[0].body
 
 
 @pytest.mark.parametrize(
@@ -310,58 +324,30 @@ def test_boundary_counts_are_registered_batter_owned_count_metrics(
     )
 
 
-def test_boundary_event_treatment_matches_frozen_source_rows() -> None:
+def test_boundary_event_treatment_matches_shared_source_rows() -> None:
     repository = AnalyticsRepository(AppConfig.from_env().duckdb_path)
     totals = repository._fetchone(
         """
-        SELECT
-          COUNT(*) FILTER (
-            WHERE TRY_CAST(ballfaced AS INTEGER) = 1
-              AND TRY_CAST(batruns AS INTEGER) = 4
-          ),
-          COUNT(*) FILTER (
-            WHERE TRY_CAST(ballfaced AS INTEGER) = 1
-              AND TRY_CAST(batruns AS INTEGER) = 6
-          ),
-          COUNT(*) FILTER (
-            WHERE TRY_CAST(ballfaced AS INTEGER) = 1
-              AND TRY_CAST(batruns AS INTEGER) IN (4, 6)
-          ),
-          SUM(CASE
-            WHEN TRY_CAST(ballfaced AS INTEGER) = 1
-              AND TRY_CAST(batruns AS INTEGER) IN (4, 6)
-            THEN TRY_CAST(batruns AS INTEGER) ELSE 0 END),
-          SUM(CASE WHEN TRY_CAST(ballfaced AS INTEGER) = 1
-            THEN TRY_CAST(batruns AS INTEGER) ELSE 0 END)
+        SELECT count(*) FILTER (WHERE outcome = 'four'),
+               count(*) FILTER (WHERE outcome = 'six'),
+               sum(CAST(batruns AS INTEGER))
         FROM analytics.deliveries_v1
-        WHERE bat = ?
-        """,
-        ["Virat Kohli"],
+        WHERE bat = 'Virat Kohli' AND ballfaced = '1'
+        """
     )
-    assert totals == (1309, 154, 1463, 6160, 13950)
+    assert totals == _kohli_boundary_totals()
 
-    source_shape = repository._fetchone(
+    unscored = repository._fetchone(
         """
-        SELECT
-          COUNT(*) FILTER (
-            WHERE batruns IS NULL OR ballfaced IS NULL
-              OR wide IS NULL OR noball IS NULL
-          ),
-          COUNT(*) FILTER (
-            WHERE TRY_CAST(batruns AS INTEGER) = 6
-              AND COALESCE(TRY_CAST(wide AS INTEGER), 0) <> 0
-          ),
-          COUNT(*) FILTER (
-            WHERE TRY_CAST(batruns AS INTEGER) = 6
-              AND COALESCE(TRY_CAST(noball AS INTEGER), 0) <> 0
-          ),
-          COUNT(*) FILTER (
-            WHERE TRY_CAST(batruns AS INTEGER) NOT BETWEEN 0 AND 6
-          )
+        SELECT count(*) FILTER (
+                 WHERE batruns IS NULL OR ballfaced IS NULL
+                    OR wide IS NULL OR noball IS NULL
+               ),
+               count(*) FILTER (WHERE outcome = 'six' AND CAST(wide AS INTEGER) <> 0)
         FROM analytics.deliveries_v1
         """
     )
-    assert source_shape == (0, 0, 116, 24)
+    assert unscored == (0, 0)
 
 
 def test_extracted_boundary_metric_is_accounted_for_by_completeness_invariant() -> None:
@@ -416,7 +402,7 @@ def test_explicit_six_wording_overrides_legacy_runs_extraction_in_production() -
 
     assert response.status.value == "supported"
     assert response.interpretation.filters["semantic_metric"] == "six_count"
-    assert response.tables[0].rows[0][1] == 154
+    assert response.tables[0].rows[0][1] == _kohli_boundary_totals()[1]
     trace = json.loads(
         next(
             note.detail

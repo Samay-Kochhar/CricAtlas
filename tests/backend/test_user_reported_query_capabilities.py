@@ -591,7 +591,10 @@ def test_bowling_strike_rate_ranking_excludes_zero_wicket_rows(
     assert response.status.value == "supported"
     assert plan["minimum_sample"]["legal_balls"] == 60
     assert all(row[1] is not None for row in response.tables[0].rows)
-    assert "70 legal balls and 7 bowler-credit wickets" in response.summaries[0].body
+    _, rate, balls, wickets, _ = response.tables[0].rows[0]
+    assert all(row[2] >= 60 and row[3] > 0 for row in response.tables[0].rows)
+    assert rate == round(balls / wickets, 2)
+    assert f"{balls} legal balls and {wickets} bowler-credit wickets" in response.summaries[0].body
     assert "no bowler-credit wickets are excluded" in response.summaries[0].body
 
 
@@ -677,6 +680,8 @@ def test_team_wise_comparison_returns_one_opposition_table_per_player(
 def test_named_matchup_is_descriptive_and_hides_duplicate_or_internal_columns(
     semantic_service: SemanticAnalyticsService,
 ) -> None:
+    from tests.backend.odi_reference import kohli_starc_matchup
+
     service = SemanticAnalyticsService(
         repository=semantic_service.repository,
         gemini_client=ScriptedGeminiClient(
@@ -697,10 +702,12 @@ def test_named_matchup_is_descriptive_and_hides_duplicate_or_internal_columns(
 
     assert response.status.value == "supported"
     assert "ranks first" not in response.summaries[0].body
-    assert response.summaries[0].body == (
-        "Virat Kohli scored 156 runs from 155 balls against Mitchell Starc, with 1 dismissal and a "
-        "batting strike rate of 100.65. The recorded ODI sample contains 155 balls."
-    )
+    runs, balls, dismissals = kohli_starc_matchup(semantic_service.repository)
+    summary = response.summaries[0].body
+    assert f"Virat Kohli scored {runs} runs from {balls} balls against Mitchell Starc" in summary
+    assert f"{dismissals} dismissal" in summary
+    assert f"batting strike rate of {round(100 * runs / balls, 2):g}" in summary
+    assert f"The recorded ODI sample contains {balls} balls." in summary
     assert response.tables[0].columns == [
         "Batter",
         "Bowler",
@@ -714,9 +721,20 @@ def test_named_matchup_is_descriptive_and_hides_duplicate_or_internal_columns(
         "False Shot Percentage",
         "Dismissal Rate",
     ]
-    assert response.tables[0].rows == [
-        ["Virat Kohli", "Mitchell Starc", 155, 156, 1, 1, 100.65, 43.23, 9.68, 18.71, 0.65]
-    ]
+    wickets, dots, boundaries, false_shots = semantic_service.repository._fetchone(
+        """
+        SELECT count(*) FILTER (WHERE dismissal IN
+                   ('caught', 'caught and bowled', 'bowled', 'leg before wicket', 'stumped', 'hit wicket')),
+               count(*) FILTER (WHERE ballfaced = '1' AND batruns = '0'),
+               count(*) FILTER (WHERE ballfaced = '1' AND batruns IN ('4', '6') AND outcome <> 'run'),
+               count(*) FILTER (WHERE ballfaced = '1' AND CAST(control AS DOUBLE) = 0)
+        FROM analytics.deliveries_v1 WHERE bat = 'Virat Kohli' AND bowl = 'Mitchell Starc'
+        """
+    )
+    assert response.tables[0].rows == [[
+        "Virat Kohli", "Mitchell Starc", balls, runs, dismissals, wickets,
+        *(round(100 * value / balls, 2) for value in (runs, dots, boundaries, false_shots, dismissals)),
+    ]]
 
 
 def test_named_matchup_keeps_distinct_ball_and_dot_columns_when_values_differ(

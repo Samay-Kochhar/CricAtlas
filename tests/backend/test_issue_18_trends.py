@@ -91,8 +91,13 @@ def test_destructiveness_noun_returns_evidence_without_external_planner(client: 
     assert result["status"] == "supported"
     assert result["interpretation"]["filters"]["batter"] == "Shimron Hetmyer"
     assert result["interpretation"]["filters"]["semantic_metric"] == "batting_strike_rate"
-    assert "105.49" in result["summaries"][0]["body"]
-    assert "1457 balls" in result["summaries"][0]["body"]
+    repository = AnalyticsRepository(AppConfig.from_env().duckdb_path)
+    runs, balls = repository._fetchone(
+        "SELECT sum(CAST(batruns AS INTEGER)), count(*) FROM analytics.deliveries_v1 "
+        "WHERE bat = 'Shimron Hetmyer' AND ballfaced = '1'"
+    )
+    assert f"{round(100 * runs / balls, 2):g}" in result["summaries"][0]["body"]
+    assert f"{balls} balls" in result["summaries"][0]["body"]
 
 
 def test_recognized_yearly_trend_uses_fast_local_plan_before_gemini() -> None:

@@ -12,6 +12,7 @@ import pytest
 from backend.app.config import AppConfig
 from backend.app.cricket_analytics.semantic_service import SemanticAnalyticsService
 from backend.app.db.repository import AnalyticsRepository
+from tests.backend.odi_reference import bowler_economy
 
 
 class OfflineGeminiClient:
@@ -55,7 +56,7 @@ def _values(response) -> dict[str, object]:
 
 
 def test_bounded_over_range_uses_inclusive_one_based_stored_overs(
-    semantic_service: SemanticAnalyticsService,
+    semantic_service: SemanticAnalyticsService, repository: AnalyticsRepository,
 ) -> None:
     response = semantic_service.answer_question(
         "How expensive has Bumrah been between overs 41 and 50?"
@@ -63,21 +64,24 @@ def test_bounded_over_range_uses_inclusive_one_based_stored_overs(
 
     values = _values(response)
     assert response.interpretation.filters["over_range"] == [41, 50]
-    assert (values["Runs Conceded"], values["Legal Balls"], values["Economy Rate"]) == (1081, 1123, 5.78)
+    assert (values["Runs Conceded"], values["Legal Balls"], values["Economy Rate"]) == bowler_economy(
+        repository, "Jasprit Bumrah", 41, 50
+    )
 
 
 def test_overs_41_to_50_equal_the_death_phase_and_overs_1_to_10_the_powerplay(
-    semantic_service: SemanticAnalyticsService,
+    semantic_service: SemanticAnalyticsService, repository: AnalyticsRepository,
 ) -> None:
     death = _values(semantic_service.answer_question("How expensive is Bumrah from over 41 onwards?"))
     last_ten = _values(semantic_service.answer_question("What is Bumrah's economy in overs 41 to 50?"))
     powerplay = _values(semantic_service.answer_question("What is Bumrah's economy in the powerplay?"))
     first_ten = _values(semantic_service.answer_question("What is Bumrah's economy in overs 1 to 10?"))
 
-    assert last_ten["Economy Rate"] == death["Economy Rate"] == 5.78
-    assert last_ten["Legal Balls"] == death["Legal Balls"] == 1123
-    assert first_ten["Economy Rate"] == powerplay["Economy Rate"] == 3.96
-    assert first_ten["Legal Balls"] == powerplay["Legal Balls"] == 1944
+    for phase, bounded, first, last in ((death, last_ten, 41, 50), (powerplay, first_ten, 1, 10)):
+        runs, balls, rate = bowler_economy(repository, "Jasprit Bumrah", first, last)
+        assert bounded["Economy Rate"] == phase["Economy Rate"] == rate
+        assert bounded["Legal Balls"] == phase["Legal Balls"] == balls
+        assert bounded["Runs Conceded"] == phase["Runs Conceded"] == runs
 
 
 def test_repository_over_range_clause_is_inclusive() -> None:
@@ -307,8 +311,14 @@ def test_recorded_operator_answers_match_independent_queries(repository: Analyti
         _reply(repository, KOHLI_AGAINST_AUSTRALIA, "Against Australia, how many runs has Virat Kohli made?")
     )
 
-    assert (bumrah["Economy Rate"], bumrah["Legal Balls"]) == (5.78, 1123)
-    assert kohli["Runs Scored"] == 2367
+    assert (bumrah["Runs Conceded"], bumrah["Legal Balls"], bumrah["Economy Rate"]) == bowler_economy(
+        repository, "Jasprit Bumrah", 41, 50
+    )
+    expected_runs, = repository._fetchone(
+        "SELECT sum(CAST(batruns AS INTEGER)) FROM analytics.deliveries_v1 "
+        "WHERE bat = 'Virat Kohli' AND team_bowl = 'Australia' AND ballfaced = '1'"
+    )
+    assert kohli["Runs Scored"] == expected_runs
 
 
 def test_recorded_spin_type_label_names_the_bowling_style_group_split(repository: AnalyticsRepository) -> None:
@@ -371,7 +381,12 @@ def test_generic_player_filter_restating_the_subject_compiles(repository: Analyt
     response = _reply(repository, KOHLI_CAUGHT_BOWLED, DISMISSAL_QUESTION)
 
     assert response.status.value == "supported"
-    assert "caught 170 times and bowled 34 times" in response.summaries[0].body
+    counts = dict(repository._fetchall(
+        "SELECT dismissal, count(*) FROM analytics.deliveries_v1 "
+        "WHERE p_out IN (SELECT DISTINCT p_bat FROM analytics.deliveries_v1 WHERE bat = 'Virat Kohli') "
+        "AND out = 'True' AND dismissal IN ('caught', 'bowled') GROUP BY dismissal"
+    ))
+    assert f"caught {counts['caught']} times and bowled {counts['bowled']} times" in response.summaries[0].body
     player_facts = [
         fact
         for fact in _semantic_trace(response)["completeness_result"]["facts"]

@@ -23,6 +23,15 @@ def _trace(response) -> dict[str, object]:
     return json.loads(trace_note.detail)
 
 
+def _maxwell_strike_rate(repository, condition):
+    runs, balls, matches = repository._fetchone(
+        "SELECT sum(CAST(batruns AS INTEGER)) FILTER (WHERE ballfaced = '1'), "
+        "count(*) FILTER (WHERE ballfaced = '1'), count(DISTINCT p_match) "
+        "FROM analytics.deliveries_v1 WHERE bat = 'Glenn Maxwell' AND " + condition
+    )
+    return ["Glenn Maxwell", round(100 * runs / balls, 2), runs, balls, matches]
+
+
 def test_generic_left_arm_spin_merges_orthodox_and_unorthodox_planner_values() -> None:
     service = SemanticAnalyticsService(
         repository=AnalyticsRepository(AppConfig.from_env().duckdb_path),
@@ -48,7 +57,7 @@ def test_generic_left_arm_spin_merges_orthodox_and_unorthodox_planner_values() -
 
     assert response.status.value == "supported"
     assert plan["filters"]["bowling_style"] == "left_arm_spin"
-    assert response.tables[0].rows[0] == ["Glenn Maxwell", 127.69, 641, 502, 54]
+    assert response.tables[0].rows[0] == _maxwell_strike_rate(service.repository, "bowl_style IN ('SLA', 'LWS')")
 
 
 def test_generic_pace_merges_left_and_right_arm_planner_values() -> None:
@@ -76,4 +85,4 @@ def test_generic_pace_merges_left_and_right_arm_planner_values() -> None:
 
     assert response.status.value == "supported"
     assert plan["filters"]["bowling_style"] == "pace"
-    assert response.tables[0].rows[0] == ["Glenn Maxwell", 124.36, 2175, 1749, 122]
+    assert response.tables[0].rows[0] == _maxwell_strike_rate(service.repository, "bowl_kind = 'pace bowler'")

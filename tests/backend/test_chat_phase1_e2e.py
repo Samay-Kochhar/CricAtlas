@@ -141,7 +141,16 @@ def test_chat_named_bowler_dot_count_by_length_uses_bowler_denominator(
         "Bowler Dot Balls",
         "Legal Balls",
     ]
-    assert "1867 legal balls" in payload["message"]
+    repository = AnalyticsRepository(AppConfig.from_env().duckdb_path)
+    dots, balls = repository._fetchone(
+        """
+        SELECT count(*) FILTER (WHERE bowlruns = '0'), count(*)
+        FROM analytics.deliveries_v1
+        WHERE bowl = 'Jasprit Bumrah' AND length = 'GOOD_LENGTH' AND wide = '0' AND noball = '0'
+        """
+    )
+    assert result["tables"][0]["rows"][0][1:3] == [dots, balls]
+    assert f"{balls} legal balls" in payload["message"]
 
 
 def test_chat_specific_spin_subtype_is_not_broadened_by_generic_style_wording(
@@ -166,14 +175,14 @@ def test_chat_specific_spin_subtype_is_not_broadened_by_generic_style_wording(
 
 
 @pytest.mark.parametrize(
-    ("choice", "metric", "leader"),
+    ("choice", "metric"),
     [
-        ("batting strike rate", "batting_strike_rate", "Matthew Hayden"),
-        ("bowling", "bowling_strike_rate", None),
+        ("batting strike rate", "batting_strike_rate"),
+        ("bowling", "bowling_strike_rate"),
     ],
 )
 def test_short_metric_clarification_preserves_death_over_ranking(
-    client: TestClient, choice: str, metric: str, leader: str | None
+    client: TestClient, choice: str, metric: str
 ) -> None:
     question = "Who has the highest strike rate in death overs?"
     first = client.post("/api/chat", json={"message": question, "history": []})
@@ -204,7 +213,17 @@ def test_short_metric_clarification_preserves_death_over_ranking(
     assert filters["phase"] == "death"
     assert filters["semantic_metric"] == metric
     assert payload["conversation_state"]["pending_clarification"] is None
-    if leader:
+    if metric == "batting_strike_rate":
+        repository = AnalyticsRepository(AppConfig.from_env().duckdb_path)
+        leader, = repository._fetchone(
+            """
+            SELECT bat FROM analytics.deliveries_v1
+            WHERE ballfaced = '1' AND CAST(over AS INTEGER) BETWEEN 41 AND 50
+            GROUP BY bat HAVING count(*) >= 60
+            ORDER BY sum(CAST(batruns AS INTEGER)) / count(*) DESC, count(*) DESC, bat
+            LIMIT 1
+            """
+        )
         assert payload["query_response"]["tables"][0]["rows"][0][0] == leader
 
 

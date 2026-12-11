@@ -675,9 +675,24 @@ def test_typed_batter_comparison_preserves_players_style_metric_and_sample_in_li
         "Dismissals",
         "Matches",
     ]
-    assert response.summaries[0].body == (
-        "Shreyas Iyer had a higher batting average than KL Rahul by a clear margin: 71.4 vs 54."
+    repository = AnalyticsRepository(AppConfig.from_env().duckdb_path)
+    stats = repository._fetchall(
+        """
+        SELECT bat, sum(CAST(batruns AS INTEGER)) FILTER (WHERE ballfaced = '1'),
+               count(*) FILTER (WHERE ballfaced = '1'),
+               count(*) FILTER (WHERE out = 'True' AND p_out = p_bat
+                   AND dismissal NOT IN ('not out', 'retired not out (hurt)')),
+               count(DISTINCT p_match)
+        FROM analytics.deliveries_v1
+        WHERE bat IN ('Shreyas Iyer', 'KL Rahul') AND bowl_kind = 'spin bowler'
+        GROUP BY bat
+        """
     )
+    expected = {name: [round(runs / outs, 2), balls, outs, matches] for name, runs, balls, outs, matches in stats}
+    assert {row[0]: row[1:] for row in response.tables[0].rows} == expected
+    leader, other = sorted(expected, key=lambda player: expected[player][0], reverse=True)
+    assert response.summaries[0].body.startswith(f"{leader} had a higher batting average than {other}")
+    assert f"{expected[leader][0]:g} vs {expected[other][0]:g}" in response.summaries[0].body
 
 
 def test_typed_bowler_comparison_preserves_phase_and_bowler_metrics_in_live_chat() -> None:
