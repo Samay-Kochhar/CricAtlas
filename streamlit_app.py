@@ -751,36 +751,42 @@ def render_page() -> None:
     if "conversation_state" not in st.session_state:
         st.session_state.conversation_state = None
 
+    examples_panel = None
     if not st.session_state.messages:
         examples = (
             "How many ODI runs has Virat Kohli scored?",
             "Compare Rohit Sharma and Virat Kohli's ODI batting strike rate.",
             "Show Jasprit Bumrah's ODI bowling economy by phase.",
         )
-        columns = st.columns(len(examples))
-        for index, example in enumerate(examples):
-            if columns[index].button(example, key=f"example-{index}", width="stretch"):
-                st.session_state.pending_prompt = example
-                st.rerun()
+        examples_panel = st.empty()
+        with examples_panel.container():
+            columns = st.columns(len(examples))
+            for index, example in enumerate(examples):
+                columns[index].button(
+                    example, key=f"example-{index}", width="stretch",
+                    on_click=st.session_state.update, kwargs={"pending_prompt": example},
+                )
 
-    streaming_message = st.session_state.pop("streaming_message", None)
     for message_index, message in enumerate(st.session_state.messages):
         with st.chat_message(message["role"]):
             if message["role"] == "assistant" and message.get("reply"):
-                render_reply(message["reply"], message_index, stream=message_index == streaming_message)
+                render_reply(message["reply"], message_index)
             else:
                 st.markdown(message["content"])
 
     question = read_chat_question()
     if not question:
         return
+    if examples_panel is not None:
+        examples_panel.empty()
 
     st.session_state.messages.append({"role": "user", "content": question})
     with st.chat_message("user"):
         st.markdown(question)
 
+    pending_answer = st.empty()
     try:
-        with st.chat_message("assistant"):
+        with pending_answer.container(), st.chat_message("assistant"):
             with st.spinner("Loading the cricket records…"):
                 services = initialize_services(SERVICE_BUNDLE_VERSION)
             from backend.app.services.chat_service import ChatHistoryTurn
@@ -819,7 +825,6 @@ def render_page() -> None:
     st.session_state.messages.append(
         {"role": "assistant", "content": reply.message, "reply": reply_data, "base_reply": reply_data}
     )
-    st.session_state.streaming_message = len(st.session_state.messages) - 1
     st.session_state.history.extend(
         [
             {"role": "user", "content": question},
@@ -830,7 +835,8 @@ def render_page() -> None:
     st.session_state.conversation_state = (
         conversation_state.model_dump(mode="json") if conversation_state else None
     )
-    st.rerun()
+    with pending_answer.container(), st.chat_message("assistant"):
+        render_reply(reply_data, len(st.session_state.messages) - 1, stream=True)
 
 
 if __name__ == "__main__":
