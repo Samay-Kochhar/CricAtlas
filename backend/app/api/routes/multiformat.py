@@ -51,6 +51,12 @@ def competitions(
     return {"items": _guard(lambda: service.competitions(format=format, gender=gender))}
 
 
+@router.get("/odi/historical-scorecards")
+def historical_odi_scorecards(service: MultiFormatService = Depends(get_multiformat_service)):
+    """Published innings scores for matches without complete delivery records."""
+    return {"coverage": "innings_totals_only", "items": _guard(service.historical_odi_scorecards)}
+
+
 @router.get("/players/search")
 def search_players(q: str = Query(..., min_length=2), service: MultiFormatService = Depends(get_multiformat_service)):
     items = _guard(lambda: service.search_players(q))

@@ -243,6 +243,15 @@ class MultiFormatService:
         return duckdb.connect(str(self.db_path), read_only=True)
 
     # ------------------------------------------------------------------ coverage
+    def historical_odi_scorecards(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            if not conn.execute(
+                "SELECT 1 FROM information_schema.tables "
+                "WHERE table_schema = 'analytics' AND table_name = 'reviewed_odi_scorecards'"
+            ).fetchone():
+                return []
+            return _rows(conn, "SELECT * FROM analytics.reviewed_odi_scorecards ORDER BY match_date, innings")
+
     def coverage(self) -> dict[str, Any]:
         with self._connect() as conn:
             build = _rows(conn, "SELECT * FROM analytics.build_info")[0]

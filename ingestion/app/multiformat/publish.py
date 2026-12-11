@@ -178,6 +178,7 @@ SQL_DIR = Path(__file__).resolve().parents[2] / "sql"
 
 def build_shared_odi_tables(conn: duckdb.DuckDBPyConnection) -> None:
     conn.execute((SQL_DIR / "shared_odi_projection.sql").read_text(encoding="utf-8"))
+    conn.execute((SQL_DIR / "reviewed_odi_scorecards.sql").read_text(encoding="utf-8"))
     conn.execute((SQL_DIR / "derived_views.sql").read_text(encoding="utf-8"))
     raw_count, odi_count = conn.execute(
         """
