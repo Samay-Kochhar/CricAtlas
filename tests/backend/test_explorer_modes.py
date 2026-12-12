@@ -21,7 +21,8 @@ def repository(tmp_path):
             bat VARCHAR, bowl VARCHAR, ground VARCHAR, p_match INTEGER, team_bowl VARCHAR,
             wide INTEGER, noball INTEGER, batruns INTEGER, bowlruns INTEGER,
             dismissal VARCHAR, year INTEGER, over DOUBLE, ballfaced INTEGER,
-            out BOOLEAN, control DOUBLE, p_bat VARCHAR, p_out VARCHAR)''')
+            out BOOLEAN, control DOUBLE, p_bat VARCHAR, p_out VARCHAR,
+            outcome VARCHAR GENERATED ALWAYS AS (CASE batruns WHEN 4 THEN 'four' WHEN 6 THEN 'six' ELSE 'run' END))''')
         rows = []
         for ground in ('Feroz Shah Kotla, Delhi', 'Arun Jaitley Stadium, Delhi'):
             for year in (2022, 2023, 2024):

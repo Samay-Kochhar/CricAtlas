@@ -1,4 +1,5 @@
 from streamlit.testing.v1 import AppTest
+import duckdb
 
 import scripts.bootstrap_multiformat as bootstrap
 import streamlit_app
@@ -12,7 +13,12 @@ def test_new_host_downloads_before_showing_app_and_reuses_file(monkeypatch, tmp_
 
     def download(path):
         calls.append(path)
-        path.write_bytes(b"prepared records")
+        with duckdb.connect(str(path)) as connection:
+            connection.execute("CREATE SCHEMA analytics")
+            connection.execute("CREATE TABLE analytics.coverage_summary AS SELECT 'ODI' AS format")
+            connection.execute("CREATE TABLE analytics.deliveries AS SELECT 'example' AS match_id")
+            connection.execute("CREATE TABLE analytics.deliveries_v1 AS SELECT 'example' AS p_match")
+            connection.execute("CREATE TABLE analytics.player_lookup AS SELECT 'Virat Kohli' AS player_name")
 
     monkeypatch.setattr(bootstrap, "ensure_multiformat_database", download)
     app = AppTest.from_string("from streamlit_app import render_page\nrender_page()").run()

@@ -985,7 +985,7 @@ class ChatService:
                 "ground", "in", "international", "middle", "now", "of", "overs",
                 "players", "powerplay", "same", "sports", "stadium", "the", "what",
             }
-            query_tokens = set(re.findall(r"[a-z0-9]+", lowered)) - stopwords
+            query_tokens = {token for token in re.findall(r"[a-z0-9]+", lowered) if len(token) > 1} - stopwords
             if not query_tokens:
                 return []
             matches = [

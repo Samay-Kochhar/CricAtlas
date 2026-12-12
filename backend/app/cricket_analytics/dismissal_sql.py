@@ -55,7 +55,14 @@ def batting_events_sql(columns=None) -> str:
     context = [c for c in CONTEXT_COLUMNS if columns is None or c in columns]
     # COLUMNS selects available context fields in minimal fixtures as well as production.
     context_select = "COLUMNS('^(" + "|".join(context) + ")$')"
-    return f"""WITH source AS (SELECT * FROM analytics.deliveries_v1),
+    excluded = ", ".join(repr(value) for value in NON_DISMISSAL_TYPES)
+    # Let DuckDB push each branch's filters into the delivery scan.
+    return f"""WITH source AS NOT MATERIALIZED (
+        SELECT * FROM analytics.deliveries_v1
+        UNION ALL BY NAME
+        SELECT NULL::VARCHAR AS p_out2, NULL::VARCHAR AS player_out2_name,
+               NULL::VARCHAR AS dismissal2 WHERE FALSE
+      ),
       names AS (SELECT p_bat, MIN(bat) AS bat FROM source GROUP BY p_bat)
       SELECT d.*, {batter_dismissal_sql('d')} AS is_batter_dismissal,
              FALSE AS synthetic_dismissal FROM source d
@@ -66,7 +73,16 @@ def batting_events_sql(columns=None) -> str:
              TRUE AS is_batter_dismissal, TRUE AS synthetic_dismissal
       FROM source d LEFT JOIN names n ON n.p_bat = d.p_out
       WHERE {batter_dismissal_sql('d', own=False)}
-        AND d.p_out IS DISTINCT FROM d.p_bat"""
+        AND d.p_out IS DISTINCT FROM d.p_bat
+      UNION ALL BY NAME
+      SELECT {context_select},
+             d.p_out2 AS p_bat, coalesce(n.bat, d.player_out2_name) AS bat,
+             d.p_out2 AS p_out, 'true' AS out, d.dismissal2 AS dismissal,
+             '0' AS ballfaced, '0' AS batruns,
+             TRUE AS is_batter_dismissal, TRUE AS synthetic_dismissal
+      FROM source d LEFT JOIN names n ON n.p_bat = d.p_out2
+      WHERE nullif(trim(d.p_out2), '') IS NOT NULL
+        AND lower(trim(d.dismissal2)) NOT IN ({excluded})"""
 
 
 def batting_relation_sql() -> str:

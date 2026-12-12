@@ -6,13 +6,8 @@ bound pair); it is never an arbitrary SQL expression. Language parsing is
 deterministic: the model may extract the same meaning, but the numbers, operators,
 database column and null policy are owned by this module.
 
-Required run rate audit (``data/odi_analytics.duckdb``): ``inns_rrr`` is only
-recorded for second-innings deliveries and equals
-``ROUND(inns_runs_rem * 6 / inns_balls_rem, 2)`` where both remaining values are
-the state *after* the recorded delivery (624,753 of 625,076 second-innings rows
-match exactly; the remaining 323 rows have no balls remaining and store 0). A
-delivery with no balls remaining has no defined required rate, so it is treated
-as unavailable rather than as zero, exactly like first-innings rows.
+The legacy ``inns_rrr`` describes the state after the delivery. The filter
+uses the recorded target and ball allowance to measure the state before it.
 """
 
 from __future__ import annotations
@@ -46,14 +41,23 @@ class MatchStateField:
     null_policy: str
 
 
+_CHASE_TARGET = "TRY_CAST(target AS INTEGER)"
+_INNINGS_RUNS_BEFORE = "(TRY_CAST(inns_runs AS INTEGER) - TRY_CAST(score AS INTEGER))"
+_BALLS_BEFORE = (
+    "(TRY_CAST(inns_balls_rem AS INTEGER) + "
+    "CAST(TRY_CAST(wide AS INTEGER) = 0 AND TRY_CAST(noball AS INTEGER) = 0 AS INTEGER))"
+)
+
+
 REQUIRED_RUN_RATE = MatchStateField(
     field_id="required_run_rate",
     label="required run rate",
-    column="inns_rrr",
-    value_sql="TRY_CAST(inns_rrr AS DOUBLE)",
+    column="target",
+    value_sql=f"(6.0 * ({_CHASE_TARGET} - {_INNINGS_RUNS_BEFORE}) / NULLIF({_BALLS_BEFORE}, 0))",
     availability_sql=(
-        "TRY_CAST(inns_rrr AS DOUBLE) IS NOT NULL "
-        "AND TRY_CAST(inns_balls_rem AS DOUBLE) > 0"
+        f"TRY_CAST(inns AS INTEGER) = 2 AND {_CHASE_TARGET} > 0 "
+        f"AND {_INNINGS_RUNS_BEFORE} >= 0 AND {_CHASE_TARGET} > {_INNINGS_RUNS_BEFORE} "
+        f"AND TRY_CAST(inns_balls_rem AS INTEGER) >= 0 AND {_BALLS_BEFORE} > 0"
     ),
     alias_pattern=(
         r"required\s+(?:run[- ]?|scoring\s+)?rate|required\s+rr\b|\brrr\b|"
@@ -63,13 +67,12 @@ REQUIRED_RUN_RATE = MatchStateField(
     minimum=0.0,
     maximum=100.0,
     timing=(
-        "recorded after each delivery: runs still needed x 6 / legal balls "
-        "remaining, both after the ball"
+        "calculated before each delivery from the recorded target, runs already scored "
+        "and legal balls left"
     ),
     null_policy=(
-        "recorded only for second-innings deliveries with balls remaining; "
-        "first-innings deliveries and deliveries with no balls remaining are "
-        "excluded, never treated as zero"
+        "available for second-innings deliveries with a known target and balls left before the ball; "
+        "unknown values are excluded, never treated as zero"
     ),
 )
 
@@ -576,8 +579,7 @@ def unregistered_reason(concept: str) -> str:
 
 def availability_note(field: MatchStateField) -> str:
     return (
-        f"The {field.label} filter uses the stored {field.column} value, "
-        f"{field.timing}. It is {field.null_policy}."
+        f"The {field.label} is {field.timing}. It is {field.null_policy}."
     )
 
 

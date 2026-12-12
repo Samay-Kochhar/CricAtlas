@@ -5,6 +5,13 @@ from typing import Any
 
 LEGAL_BALL_PREDICATE = "COALESCE(TRY_CAST(wide AS INTEGER), 0) = 0 AND COALESCE(TRY_CAST(noball AS INTEGER), 0) = 0"
 
+def boundary_predicate(alias: str = "", *, runs: int | None = None) -> str:
+    prefix = f"{alias}." if alias else ""
+    score = f"TRY_CAST({prefix}batruns AS INTEGER)"
+    boundary_runs = f"{score} IN (4, 6)" if runs is None else f"{score} = {runs}"
+    return f"({boundary_runs} AND COALESCE(lower({prefix}outcome) <> 'run', TRUE))"
+
+
 BOWLER_WICKET_TYPES = (
     "caught",
     "bowled",

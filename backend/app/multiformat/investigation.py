@@ -141,21 +141,18 @@ class ReadOnlyDatabase:
     def __init__(
         self,
         multiformat_db: Path,
-        odi_db: Path | None = None,
         *,
         max_rows: int = 200,
         timeout_seconds: float = 20.0,
     ) -> None:
         self.max_rows = max_rows
         self.timeout_seconds = timeout_seconds
-        # A private in-memory instance attaches both files read-only, so the
+        # A private in-memory instance attaches the records read-only, so the
         # locked settings below never leak into the app's own connections
         # (DuckDB shares one instance per file within a process).
         self.conn = duckdb.connect(":memory:")
         self.conn.execute(f"ATTACH '{_quoted(multiformat_db)}' AS cricket (READ_ONLY)")
         self.conn.execute("USE cricket")
-        if odi_db is not None and Path(odi_db).exists():
-            self.conn.execute(f"ATTACH '{_quoted(odi_db)}' AS odi (READ_ONLY)")
         self.conn.execute("SET enable_external_access = false")
         self.conn.execute("SET lock_configuration = true")
         self._lock = threading.Lock()

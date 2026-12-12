@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "fastapi",
+  "buildCommand": "python -m scripts.prepare_vercel_records",
+  "rewrites": [{ "source": "/", "destination": "/index.html" }],
+  "functions": {
+    "app.py": {
+      "includeFiles": "{.streamlit/config.toml,streamlit_*.py,data/cricket_all.duckdb,backend/app/**,scripts/bootstrap_*.py,models/whisper-base/*}",
+      "excludeFiles": "public/**"
+    }
+  },
+  "build": {
+    "env": {
+      "VERCEL_SUPPORT_LARGE_FUNCTIONS": "1"
+    }
+  }
+}

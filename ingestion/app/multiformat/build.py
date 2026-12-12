@@ -19,17 +19,19 @@ database (data/build/work.duckdb):
 from __future__ import annotations
 
 import argparse
+import os
 import time
 from pathlib import Path
 
 import duckdb
 
 ROOT = Path(__file__).resolve().parents[3]
-SOURCES = ROOT / "data" / "sources"
-BUILD = ROOT / "data" / "build"
+DATA = Path(os.environ.get("CRICATLAS_BUILD_DATA_DIR", ROOT / "data"))
+SOURCES = DATA / "sources"
+BUILD = DATA / "build"
 WORK_DB = BUILD / "work.duckdb"
-OUTPUT_DB = ROOT / "data" / "cricket_all.duckdb"
-ESPN_DB = ROOT / "data" / "odi_analytics.duckdb"
+OUTPUT_DB = DATA / "cricket_all.duckdb"
+ESPN_DB = DATA / "odi_analytics.duckdb"
 
 STEPS = ["cricsheet", "raw", "enrich", "map", "align", "publish", "validate"]
 
@@ -108,7 +110,9 @@ def step_validate() -> int:
     """Runs on its own connection after the work database is closed."""
     from ingestion.app.multiformat import validate
 
-    failures = validate.run(OUTPUT_DB, ROOT / "docs")
+    docs = Path(os.environ.get("CRICATLAS_BUILD_DOCS_DIR", ROOT / "docs"))
+    docs.mkdir(parents=True, exist_ok=True)
+    failures = validate.run(OUTPUT_DB, docs, build=BUILD, sources=SOURCES)
     _log(f"validation finished with {failures} failing check(s)")
     return failures
 

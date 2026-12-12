@@ -15,6 +15,8 @@ def download_fixture(tmp_path):
         connection.execute("CREATE SCHEMA analytics")
         connection.execute("CREATE TABLE analytics.coverage_summary AS SELECT 'Test' AS format, 'female' AS gender")
         connection.execute("CREATE TABLE analytics.deliveries AS SELECT 'example' AS match_id")
+        connection.execute("CREATE TABLE analytics.deliveries_v1 AS SELECT 'example' AS p_match")
+        connection.execute("CREATE TABLE analytics.player_lookup AS SELECT 'Virat Kohli' AS player_name")
     archive = tmp_path / "records.gz"
     archive.write_bytes(gzip.compress(original.read_bytes()))
     manifest = tmp_path / "download.json"

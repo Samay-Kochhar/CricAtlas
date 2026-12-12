@@ -85,39 +85,51 @@ conda run --no-capture-output -n odi-analyst-workbench python -m pytest tests/st
 1. Push the repository to GitHub.
 2. In Streamlit Community Cloud, create an app from the repository.
 3. Set the entrypoint to `streamlit_app.py`.
-4. Choose a public subdomain such as `cricatlas.streamlit.app` if available.
-5. In **Advanced settings → Secrets**, add the new Gemini key. No data URL is
-   needed for the standard ODI dataset.
-6. Deploy and wait for the first data bootstrap to finish.
+4. For the existing site, keep its current Streamlit address.
+5. In **Advanced settings → Secrets**, set a Gemini key if needed and point
+   `CRICATLAS_RECORDS_MANIFEST` to the approved download manifest on the host.
+6. Deploy once the approved records are available.
 
 The hosted Ask Atlas microphone uses Whisper Base and downloads the model on
 the first recording. The microphone is available without adding a voice setting
 to the app's Streamlit secrets.
 
-The initial start can take several minutes because the server may need to
-download the source CSV and build DuckDB. Later starts reuse the generated file
-when the platform retains it; the bootstrap safely repeats after a clean
-rebuild or storage reset.
+The first start on a fresh host downloads and verifies the prepared file. Later
+starts reuse it while the host retains that file.
 
 ## All-format records on the website
 
-The website automatically downloads the prepared all-format records on its
-first start. It reuses the file on later page changes and starts. If Streamlit
-clears its stored files, the next start downloads them again. No manual file
-copy or data setting is needed for the normal website.
-
-The download is about 116 MiB compressed and becomes a 723 MiB DuckDB file.
-`data/multiformat-download.json` records its fixed address, checksum and expected
-file size. The app checks the download and opens it read-only before making
-it available to chat and all four explorers. An unsuccessful download shows
-a retry message instead of silently offering only ODIs.
-
-Existing files are never overwritten or rebuilt. `MULTIFORMAT_DUCKDB_PATH`
-can point to another prepared copy. The original ODI database remains in use
-for the approved men's ODI pages while the two versions are checked separately.
+Chat and all four explorers use the same prepared cricket file.
+`MULTIFORMAT_DUCKDB_PATH` can point to an existing approved copy.
+For a fresh host, the download manifest must point to a snapshot that includes
+the men's ODI tables. The tracked download manifest describes an older
+snapshot and must be replaced with an approved version before switching the
+public website. The host checks the download and uses the file read-only.
 
 When a prepared file appears or changes, the app refreshes its saved services
 using the file location, modification time and size.
+
+## Protected Vercel preview
+
+The preview stages the committed Streamlit app with
+`python -m scripts.stage_vercel_preview`. Give the CricAtlas Preview
+environment the approved HTTPS download address in
+`CRICATLAS_PREVIEW_RECORDS_URL`, the gzip checksum in
+`CRICATLAS_PREVIEW_RECORDS_SHA256` and the unpacked file size in
+`CRICATLAS_PREVIEW_RECORDS_BYTES` as build settings. A private Vercel Blob
+store connected to Preview lets the build use Vercel's temporary credentials.
+A time-limited HTTPS download address works too. Keep it private if it grants
+access by itself. The build verifies the archive and bundles the unpacked file
+with the app. It also packages Whisper Base so voice can start without fetching
+the model while someone waits for a transcript. Vercel's larger Python package
+support is required for this full preview.
+
+For a public Vercel release, connect the private Blob store to the Production
+environment with Vercel OIDC. Set the approved archive address, checksum and
+unpacked size in `CRICATLAS_RECORDS_URL`, `CRICATLAS_RECORDS_SHA256` and
+`CRICATLAS_RECORDS_BYTES`. The app serves the Streamlit interface on the
+production domain. The archive remains in the private store. The build removes
+the source commentary from the database it packages with the public app.
 
 Chat uses database rules first. When a Gemini key is configured, unanswered
 questions can go to AI investigation. It uses the same `GEMINI_PRO_MODEL`
@@ -133,10 +145,6 @@ Never commit `.streamlit/secrets.toml`. Store the Gemini key only in
 Streamlit's private Secrets panel:
 
 - `GEMINI_API_KEY`
-
-`CRICATLAS_DATA_URL`, `CRICATLAS_DATA_SHA256`, and
-`CRICATLAS_DATA_ARCHIVE_MEMBER` are optional developer overrides. The normal
-deployment uses the verified publisher URL built into the bootstrap script.
 
 The demo can run without Gemini, but interpretation and narrative quality will
 be reduced. Use a dedicated Gemini project with the intended spending cap.

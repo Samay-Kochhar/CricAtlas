@@ -11,9 +11,11 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from backend.app.multiformat.service import DeliveryFilter, MultiFormatService
+from backend.app.multiformat.understanding import T20_WORLD_CUP, T20_WORLD_CUP_NAMES
 
 # Order matters: specific competitions before generic formats.
 _SCOPES: tuple[tuple[re.Pattern[str], str, DeliveryFilter], ...] = (
+    (T20_WORLD_CUP, "T20 World Cup", DeliveryFilter(format="T20I")),
     (
         re.compile(r"\bIPL\b|indian premier league", re.I),
         "the IPL",
@@ -66,7 +68,7 @@ _SCOPES: tuple[tuple[re.Pattern[str], str, DeliveryFilter], ...] = (
         DeliveryFilter(format="The Hundred"),
     ),
     (
-        re.compile(r"\bT20 ?Is?\b|\bT20 internationals?\b|\bT20 world cup\b", re.I),
+        re.compile(r"\bT20 ?Is?\b|\bT20 internationals?\b", re.I),
         "T20Is",
         DeliveryFilter(format="T20I"),
     ),
@@ -105,6 +107,7 @@ class Scope:
 
 def detect_scope(message: str) -> Scope | None:
     """The non-ODI scope a question names, or None (ODI questions keep their path)."""
+    message = message.replace("’", "'")
     if _ODI.search(message):
         return None
     for pattern, label, flt in _SCOPES:
@@ -114,6 +117,10 @@ def detect_scope(message: str) -> Scope | None:
                 if _WOMEN.search(message) or label in {"the WPL", "the WBBL"}
                 else "male"
             )
+            if pattern is T20_WORLD_CUP:
+                competition = T20_WORLD_CUP_NAMES[gender]
+                flt = replace(flt, competition=competition)
+                label = competition.removeprefix("ICC ")
             flt = replace(flt, gender=gender)
             since = _SINCE.search(message)
             year = _YEAR.search(message)

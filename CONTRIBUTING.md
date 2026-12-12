@@ -6,8 +6,7 @@ Thank you for helping build an evidence-first cricket analysis workbench.
 
 1. Clone the repository.
 2. Copy `.env.example` to `.env`.
-3. Set `CRICATLAS_DATA_URL` to the verified direct dataset download URL, or
-   place `odi_bbb-25.csv` in `data/`.
+3. Place the approved shared cricket file at `data/cricket_all.duckdb`.
 4. Optionally set `GEMINI_API_KEY`; database-backed analysis works without it.
 5. Run:
 
@@ -15,12 +14,10 @@ Thank you for helping build an evidence-first cricket analysis workbench.
 docker compose up --build
 ```
 
-The ingestion container downloads the source data only when it is absent,
-builds `data/odi_analytics.duckdb`, and then starts the API and web app. Open
-`http://localhost:3000`.
+Open `http://localhost:3000`.
 
-See [Data setup](docs/data-setup.md) for download, attribution, checksum and
-refresh details. See [Streamlit deployment](docs/streamlit-deployment.md) for
+See [Nightly cricket refresh](docs/nightly-cricket-refresh.md) for build and
+verification details. See [Streamlit deployment](docs/streamlit-deployment.md) for
 the separate public demo.
 
 ## Development checks

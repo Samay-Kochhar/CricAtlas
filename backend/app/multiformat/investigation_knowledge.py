@@ -14,7 +14,7 @@ import duckdb
 
 from backend.app.multiformat.investigation import HIDDEN_COLUMNS
 
-PACK_VERSION = "2026-11-13.4"
+PACK_VERSION = "2026-12-08.1"
 
 INSTRUCTIONS = """You are CricAtlas's database investigator. The fixed database rules could not fully
 answer the user's cricket question, so you get the WHOLE question and a read-only SQL tool.
@@ -136,7 +136,7 @@ def _rows(conn: duckdb.DuckDBPyConnection, sql: str) -> list[tuple]:
     return conn.execute(sql).fetchall()
 
 
-def build_knowledge_pack(multiformat_db: Path, odi_db: Path | None = None) -> str:
+def build_knowledge_pack(multiformat_db: Path) -> str:
     hidden = set(HIDDEN_COLUMNS)
     lines = [INSTRUCTIONS, f"Knowledge pack version {PACK_VERSION}.", "", "Tables (schema analytics):"]
     with duckdb.connect(str(multiformat_db), read_only=True) as conn:
@@ -165,20 +165,13 @@ def build_knowledge_pack(multiformat_db: Path, odi_db: Path | None = None) -> st
         lines += ["", "Stored data limitations (cite by querying analytics.data_limitations):"]
         for statement, in _rows(conn, "SELECT statement FROM analytics.data_limitations"):
             lines.append("- " + statement)
-    if odi_db is not None and Path(odi_db).exists():
-        lines += [
-            "",
-            "Second database, attached as odi (men's ODIs Jan 2005 - Feb 2025 only, every column VARCHAR - cast with TRY_CAST):",
-            "- odi.analytics.deliveries_v1: p_match (match id), inns, bat/p_bat (batter name/id), team_bat, "
-            "bowl/p_bowl, team_bowl, over (1-based), ball_id, score (runs on the ball), out ('True'/'False'), "
-            "dismissal, p_out, noball, wide, byes, legbyes, batruns, ballfaced, bowlruns, inns_runs, inns_wkts, "
-            "inns_balls, target, date, year, ground, country, winner, toss, competition, bat_hand, bowl_style, "
-            "bowl_kind, wagonX, wagonY, wagonZone, line, length, shot, control ('1' in control, '0' not), "
-            "predscore, wprob (pre-ball win probability, -1 unknown), daynight ('day match', "
-            "'day/night match', 'night match'), rain, inns_runs_rem/inns_balls_rem (state AFTER the ball).",
-            "Use analytics.deliveries for ODI statistics; use odi only for what the main database does not "
-            "record: control, wagon wheel, win probability, day/night and rain. Day/night and rain are "
-            "recorded ONLY here, i.e. for men's ODIs Jan 2005 - Feb 2025; no other format, women's cricket "
-            "or later match records them - say so when you use them.",
-        ]
+    lines += [
+        "",
+        "Use analytics.deliveries for cricket statistics, including ODIs. "
+        "For men's ODI lighting, join analytics.odi_match_lighting on match_id. "
+        "Its daynight labels are 'day match', 'day/night match', and 'night match'. "
+        "Missing labels are unknown. Check the actual coverage dates and counts before answering.",
+        "The historical_predicted_score and historical_win_probability fields in analytics.deliveries "
+        "hold stored forecasts from before the ball where available. They are forecasts, never observed results.",
+    ]
     return "\n".join(lines)

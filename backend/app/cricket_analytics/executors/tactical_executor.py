@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from backend.app.cricket_analytics.cricket_definitions import boundary_predicate
 from backend.app.cricket_analytics.cricket_definitions import BOWLER_WICKET_PREDICATE, LEGAL_BALL_PREDICATE
 from backend.app.cricket_analytics.query_builders.aggregate_builder import DIMENSION_SQL, _clean_sql
 from backend.app.cricket_analytics.schemas import CricketQueryPlan
@@ -103,7 +104,7 @@ def _dimension_probe(
             COUNT(*) AS balls,
             SUM(TRY_CAST(batruns AS INTEGER)) AS runs,
             SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 0 THEN 1 ELSE 0 END) AS dot_balls,
-            SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) IN (4, 6) THEN 1 ELSE 0 END) AS boundary_balls,
+            SUM(CASE WHEN {boundary_predicate()} THEN 1 ELSE 0 END) AS boundary_balls,
             SUM(CASE WHEN TRY_CAST(control AS DOUBLE) = 0 THEN 1 ELSE 0 END) AS false_shots,
             SUM(CASE WHEN {BOWLER_WICKET_PREDICATE} THEN 1 ELSE 0 END) AS dismissals,
             SUM(CASE WHEN {LEGAL_BALL_PREDICATE} THEN 1 ELSE 0 END) AS legal_balls

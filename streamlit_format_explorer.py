@@ -11,7 +11,6 @@ explicit "not available for this format" note instead of disappearing.
 
 from __future__ import annotations
 
-import os
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import date
@@ -150,8 +149,9 @@ class ExplorerScope:
 
 
 def default_db_path(root: Path) -> Path:
-    configured = os.getenv("MULTIFORMAT_DUCKDB_PATH")
-    return Path(configured) if configured else root / "data" / "cricket_all.duckdb"
+    from backend.app.config import resolve_records_path
+
+    return resolve_records_path(root)
 
 
 # ---------------------------------------------------------------- cached reads

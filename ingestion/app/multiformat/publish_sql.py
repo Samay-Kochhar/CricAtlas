@@ -86,6 +86,15 @@ CREATE OR REPLACE MACRO style_hand(style) AS
        WHEN regexp_matches(split_part(style, '/', 1), '^(L[FM]|LMF|SLA|LWS)') THEN 'Left'
        ELSE 'Right' END;
 
+CREATE OR REPLACE MACRO espn_style_group(style) AS
+  CASE WHEN regexp_matches(split_part(style, '/', 1), '^R(F|FM|MF|M|SM)?$') THEN 'Right-arm pace'
+       WHEN regexp_matches(split_part(style, '/', 1), '^L(F|FM|MF|M)$') THEN 'Left-arm pace'
+       WHEN split_part(style, '/', 1) = 'OB' THEN 'Right-arm off spin'
+       WHEN split_part(style, '/', 1) IN ('LB', 'LBG') THEN 'Right-arm leg spin'
+       WHEN split_part(style, '/', 1) = 'SLA' THEN 'Left-arm orthodox'
+       WHEN split_part(style, '/', 1) = 'LWS' THEN 'Left-arm wrist spin'
+  END;
+
 -- AUCB hand coding is inverted on every fixture up to 2023-02-26 and correct
 -- from 2023-02-28 (measured: 1,927 and 2,154 fixtures, no exceptions).
 -- Orientation per fixture is read from bowlers whose hand ESPN knows; fixtures
@@ -126,8 +135,10 @@ WITH bowl AS (
   WHERE a.src IN ('aucb', 'odata') AND a.bowler_id IS NOT NULL
 )
 SELECT cs_id,
-       mode(hand) FILTER (hand IS NOT NULL) AS hand,
-       mode(kind) FILTER (kind IS NOT NULL) AS kind,
+       mode(hand ORDER BY hand) FILTER (hand IS NOT NULL) AS hand,
+       -- The two feeds disagree on Onias Bascome. The ICC lists right-arm medium.
+       CASE WHEN cs_id = '94a1827c' THEN 'pace'
+            ELSE mode(kind ORDER BY kind) FILTER (kind IS NOT NULL) END AS kind,
        NULL AS bat_hand
 FROM bowl GROUP BY 1
 UNION ALL
@@ -158,14 +169,7 @@ SELECT player_id, name, unique_name, cricinfo_id,
        espn_bowl_style AS bowling_style_code,
        COALESCE(style_hand(espn_bowl_style), aucb_bowl_hand) AS bowling_arm,
        CASE
-         WHEN espn_bowl_style IS NOT NULL THEN
-           CASE WHEN regexp_matches(split_part(espn_bowl_style, '/', 1), '^R(F|FM|MF|M|SM)?$') THEN 'Right-arm pace'
-                WHEN regexp_matches(split_part(espn_bowl_style, '/', 1), '^L(F|FM|MF|M)$') THEN 'Left-arm pace'
-                WHEN split_part(espn_bowl_style, '/', 1) = 'OB' THEN 'Right-arm off spin'
-                WHEN split_part(espn_bowl_style, '/', 1) IN ('LB', 'LBG') THEN 'Right-arm leg spin'
-                WHEN split_part(espn_bowl_style, '/', 1) = 'SLA' THEN 'Left-arm orthodox'
-                WHEN split_part(espn_bowl_style, '/', 1) = 'LWS' THEN 'Left-arm wrist spin'
-           END
+         WHEN espn_bowl_style IS NOT NULL THEN espn_style_group(espn_bowl_style)
          WHEN aucb_bowl_kind = 'pace' AND aucb_bowl_hand IS NOT NULL THEN aucb_bowl_hand || '-arm pace'
          WHEN aucb_bowl_kind = 'off spin' THEN COALESCE(aucb_bowl_hand, 'Right') || '-arm off spin'
          WHEN aucb_bowl_kind = 'leg spin' THEN 'Right-arm leg spin'
@@ -240,7 +244,7 @@ SELECT
   d.wides, d.noballs, d.byes, d.legbyes, d.penalty,
   d.wicket_count > 0 AND COALESCE(d.wicket_kind NOT IN ('retired hurt', 'retired not out'), FALSE) AS is_wicket,
   d.wicket_kind, d.player_out, d.player_out_id, d.fielders, d.is_bowler_wicket,
-  d.wicket2_kind, d.player_out2, d.review_by, d.review_decision,
+  d.wicket2_kind, d.player_out2, d.player_out2_id, d.review_by, d.review_decision,
   d.target_runs, d.target_overs, d.declared
 FROM cs.deliveries d
 UNION ALL BY NAME
@@ -251,19 +255,30 @@ SELECT
   sum(CASE WHEN NOT b.is_wide AND NOT b.is_noball THEN 1 ELSE 0 END)
     OVER (PARTITION BY b.fixture_id, b.innings, b.over_1b ORDER BY b.seq) AS legal_ball_in_over,
   b.seq AS innings_delivery_seq, NOT b.is_wide AND NOT b.is_noball AS is_legal,
-  b.batter, pr_bat.cs_id AS batter_id,
+  b.batter, coalesce(pr_bat.cs_id, nullif(b.batter_src_id, '')) AS batter_id,
   NULL AS non_striker, NULL AS non_striker_id,
-  b.bowler, pr_bowl.cs_id AS bowler_id,
-  b.runs_bat AS runs_batter, b.extras AS runs_extras, b.runs_bat + b.extras AS runs_total, FALSE AS non_boundary,
+  b.bowler, coalesce(pr_bowl.cs_id, nullif(b.bowler_src_id, '')) AS bowler_id,
+  b.runs_bat AS runs_batter, b.extras AS runs_extras, b.runs_bat + b.extras AS runs_total,
+  coalesce(b.non_boundary, FALSE) AS non_boundary,
   b.wide_runs AS wides, b.noball_runs AS noballs, b.bye_runs AS byes, b.legbye_runs AS legbyes, NULL::INTEGER AS penalty,
-  b.is_wicket, lower(b.dismissal_type) AS wicket_kind,
+  b.is_wicket AND COALESCE(lower(b.dismissal_type) NOT IN (
+      'retired hurt', 'retired not out', 'retired not out (hurt)', 'not out'), TRUE) AS is_wicket,
+  lower(b.dismissal_type) AS wicket_kind,
   CASE WHEN b.is_wicket THEN COALESCE(
-    (SELECT n.name FROM espn_names n WHERE n.cricinfo_id = b.player_out_src_id), b.batter) END AS player_out,
-  CASE WHEN b.is_wicket THEN pr_out.cs_id END AS player_out_id,
+    (SELECT n.name FROM espn_names n WHERE n.cricinfo_id = b.player_out_src_id),
+    CASE WHEN b.player_out_src_id = b.batter_src_id THEN b.batter END) END AS player_out,
+  CASE WHEN b.is_wicket THEN coalesce(pr_out.cs_id, nullif(b.player_out_src_id, '')) END AS player_out_id,
   NULL AS fielders,
   b.is_wicket AND lower(b.dismissal_type) IN ('bowled', 'caught', 'caught and bowled', 'lbw', 'stumped', 'hit wicket') AS is_bowler_wicket,
   NULL AS wicket2_kind, NULL AS player_out2, NULL AS review_by, NULL AS review_decision,
-  NULL::INTEGER AS target_runs, NULL::FLOAT AS target_overs, FALSE AS declared
+  -- Afghanistan chased 225 in 50 overs against India on 22 June 2019.
+  -- https://www.bcci.tv/matches/1d6ba63d-57e9-4e6e-be3c-f04f056c3543/afghanistan-vs-india
+  CASE WHEN b.fixture_id = '1144510' AND b.innings = 2 THEN 225
+       WHEN b.innings = 2 THEN b.target_runs END AS target_runs,
+  CASE WHEN b.fixture_id = '1144510' AND b.innings = 2 THEN 50::FLOAT
+       WHEN b.innings = 2 AND b.target_runs IS NOT NULL AND b.target_balls BETWEEN 1 AND 300
+       THEN (b.target_balls // 6) + (b.target_balls % 6) / 10.0 END AS target_overs,
+  FALSE AS declared
 FROM enrich.balls b
 LEFT JOIN player_resolved pr_bat ON pr_bat.fam = 'espn' AND pr_bat.src_id IS NOT DISTINCT FROM b.batter_src_id AND pr_bat.nm IS NOT DISTINCT FROM b.batter
 LEFT JOIN player_resolved pr_bowl ON pr_bowl.fam = 'espn' AND pr_bowl.src_id IS NOT DISTINCT FROM b.bowler_src_id AND pr_bowl.nm IS NOT DISTINCT FROM b.bowler
@@ -353,6 +368,37 @@ FROM enrich.orphan_alignment
 UNION ALL
 SELECT b.src || '-' || b.fixture_id, b.innings, b.seq, b.src, b.fixture_id, b.innings, b.seq, NULL
 FROM enrich.balls b WHERE (b.src, b.fixture_id) IN (SELECT (src, fixture_id) FROM feed_only);
+"""
+
+# Some older fixtures have confirmed ESPN player IDs but no Cricsheet register
+# entry. Publish those players so the all-format player pickers and search can
+# show the same people as the men's ODI pages.
+HISTORICAL_PLAYERS_SQL = """
+INSERT INTO out.analytics.players BY NAME
+WITH names AS (
+  SELECT batter_id AS player_id, batter AS player_name FROM backbone WHERE score_source = 'espn'
+  UNION ALL
+  SELECT bowler_id, bowler FROM backbone WHERE score_source = 'espn'
+  UNION ALL
+  SELECT player_out_id, player_out FROM backbone WHERE score_source = 'espn'
+), historical AS (
+  SELECT player_id, min(trim(player_name)) AS player_name
+  FROM names
+  WHERE regexp_full_match(player_id, '[0-9]+') AND nullif(trim(player_name), '') IS NOT NULL
+  GROUP BY player_id
+  HAVING count(DISTINCT trim(player_name)) = 1
+)
+SELECT h.player_id, h.player_name AS name, h.player_name AS unique_name, h.player_id AS cricinfo_id,
+       b.bat_hand AS batting_hand,
+       CASE WHEN b.bat_hand IS NOT NULL THEN 'espn' END AS batting_hand_source,
+       w.bowl_style AS bowling_style_code,
+       style_hand(w.bowl_style) AS bowling_arm,
+       espn_style_group(w.bowl_style) AS bowling_style_group,
+       CASE WHEN w.bowl_style IS NOT NULL THEN 'espn' END AS bowling_style_source
+FROM historical h
+LEFT JOIN espn_bat b ON b.cricinfo_id = h.player_id
+LEFT JOIN espn_bowl w ON w.cricinfo_id = h.player_id
+WHERE NOT EXISTS (SELECT 1 FROM out.analytics.players p WHERE p.player_id = h.player_id);
 """
 
 # --------------------------------------------------------------------------
@@ -455,7 +501,10 @@ SELECT
   CASE WHEN src_format IN ('ODI', 'Test', 'T20 International') THEN 'international' ELSE 'club' END AS team_type,
   competition, CAST(year(start_date) AS VARCHAR) AS season, start_date, end_date,
   venue_name(f.ground) AS venue,
-  COALESCE(v.city, (SELECT any_value(m.city) FROM cs.matches m WHERE m.venue = venue_name(f.ground)), f.country) AS city,
+  CASE WHEN venue_name(f.ground) IN ('Kensington Oval', 'Kensington Oval, Bridgetown, Barbados') THEN 'Bridgetown'
+       ELSE COALESCE(v.city,
+                     (SELECT mode(m.city ORDER BY m.city) FROM cs.matches m WHERE m.venue = venue_name(f.ground)),
+                     f.country) END AS city,
   team_name(regexp_replace(team1, ' Men$', '')) AS team1, team_name(regexp_replace(team2, ' Men$', '')) AS team2,
   team_name(regexp_replace(toss_winner, ' Men$', '')) AS toss_winner, lower(toss_decision) AS toss_decision,
   team_name(regexp_replace(match_winner, ' Men$', '')) AS winner,
@@ -548,7 +597,10 @@ FROM excluded_matches x LEFT JOIN extra_matches e USING (match_id);
 CREATE OR REPLACE TEMP TABLE espn_ll AS
 
   SELECT l.match_id, l.innings_no, l.innings_delivery_seq, b.length, b.line, b.shot, b.control_raw,
-         b.wagon_x, b.wagon_y, b.wagon_zone
+         b.wagon_x, b.wagon_y, b.wagon_zone,
+         b.fixture_id AS historical_match_id, b.over_1b AS historical_over,
+         b.batter_src_id, b.bowler_src_id, b.runs_bat, b.extras,
+         b.predicted_score, b.win_probability
   FROM ll_link l JOIN enrich.balls b USING (src, fixture_id, innings, seq) WHERE l.src = 'espn';
 CREATE OR REPLACE TEMP TABLE feed_ll AS
   SELECT l.match_id, l.innings_no, l.innings_delivery_seq, l.src AS feed_src, l.align_score,
@@ -584,6 +636,14 @@ SELECT
   f.length AS length_aucb, f.line AS line_aucb, f.shot AS shot_aucb,
   e.length AS length_espn, e.line AS line_espn, e.shot AS shot_espn,
   e.wagon_x, e.wagon_y, e.wagon_zone, f.shot_angle, f.shot_magnitude, f.fielding_position,
+  CASE WHEN d.score_source = 'espn' OR (d.match_id = e.historical_match_id
+    AND d.over_no + 1 = e.historical_over AND pb.cricinfo_id = e.batter_src_id
+    AND pw.cricinfo_id = e.bowler_src_id AND d.runs_batter = e.runs_bat AND d.runs_extras = e.extras)
+    THEN e.predicted_score END AS historical_predicted_score,
+  CASE WHEN d.score_source = 'espn' OR (d.match_id = e.historical_match_id
+    AND d.over_no + 1 = e.historical_over AND pb.cricinfo_id = e.batter_src_id
+    AND pw.cricinfo_id = e.bowler_src_id AND d.runs_batter = e.runs_bat AND d.runs_extras = e.extras)
+    THEN e.win_probability END AS historical_win_probability,
   f.air_controlled, f.air_not_controlled,
   f.align_score AS feed_align_score, COALESCE(f.filled_from_commentary, FALSE) AS feed_filled_from_commentary,
   f.commentary

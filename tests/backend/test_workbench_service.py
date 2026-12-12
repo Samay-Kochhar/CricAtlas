@@ -348,6 +348,8 @@ def test_real_two_player_death_question_keeps_both_players_and_death_filter(
 def test_real_head_to_head_routes_to_batter_bowler_matchup(
     real_services: tuple[WorkbenchService, ChatService],
 ) -> None:
+    from tests.backend.odi_reference import kohli_starc_matchup
+
     workbench, _ = real_services
 
     payload = workbench.search("Kohli versus Starc head to head")
@@ -356,7 +358,8 @@ def test_real_head_to_head_routes_to_batter_bowler_matchup(
     assert payload["kind"] == "analytics_result"
     assert filters["semantic_operation"] == "matchup"
     assert (filters["batter"], filters["bowler"]) == ("Virat Kohli", "Mitchell Starc")
-    assert "Virat Kohli scored 156 runs from 155 balls against Mitchell Starc" in payload["summary"]
+    runs, balls, _ = kohli_starc_matchup(workbench.repository)
+    assert f"Virat Kohli scored {runs} runs from {balls} balls against Mitchell Starc" in payload["summary"]
 
 
 def test_real_best_bowlers_question_never_resolves_tino_best(
@@ -379,16 +382,9 @@ def test_real_ambiguous_surname_lists_every_repository_match(
     payload = workbench.search("Sharma")
 
     assert payload["kind"] == "clarification"
-    assert [option["label"] for option in payload["options"]] == [
-        "Aryansh Sharma",
-        "Ishant Sharma",
-        "Joginder Sharma",
-        "Karn Sharma",
-        "Mohit Sharma",
-        "Rahul Sharma",
-        "Rohit Sharma",
-        "Sanchit Sharma",
-    ]
+    expected = sorted(name for name in workbench.repository.list_player_names() if "sharma" in name.lower().split())
+    assert len(expected) > 1
+    assert [option["label"] for option in payload["options"]] == expected
 
 
 def test_bootstrap_routes_workbench_analytics_through_the_chat_query_handler() -> None:

@@ -38,6 +38,7 @@ def repository(tmp_path_factory) -> AnalyticsRepository:
             team_bowl VARCHAR, bat VARCHAR, bowl VARCHAR, ballfaced INTEGER,
             wide INTEGER, noball INTEGER, batruns INTEGER, bowlruns INTEGER,
             dismissal VARCHAR, out BOOLEAN, control INTEGER, length VARCHAR,
+            outcome VARCHAR GENERATED ALWAYS AS (CASE batruns WHEN 4 THEN 'four' WHEN 6 THEN 'six' ELSE 'run' END),
             p_bat VARCHAR GENERATED ALWAYS AS (bat) VIRTUAL, p_out VARCHAR GENERATED ALWAYS AS (CASE WHEN LOWER(CAST(out AS VARCHAR)) = 'true' THEN bat END) VIRTUAL
         )''')
         rows = []

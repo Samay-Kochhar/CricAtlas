@@ -424,8 +424,8 @@ class SemanticAnalyticsService:
                 detail=(
                     "Counts use the dismissed batter recorded for each dismissal (p_out), so a "
                     "non-striker run out counts for the batter who was run out. Categories are the "
-                    "literal stored dismissal types; the data has no separate caught-and-bowled "
-                    "category and does not record the catcher. 'Retired not out (hurt)' and 'not out' "
+                    "recorded dismissal types. Caught-and-bowled counts include only deliveries "
+                    "that identify it separately. 'Retired not out (hurt)' and 'not out' "
                     "rows are not dismissals. Dismissals are not converted to bowler-credit wickets."
                     + (
                         " Each share divides the category count by all recorded dismissals of the "
@@ -679,13 +679,16 @@ class SemanticAnalyticsService:
 
         dict_rows = [dict(zip(build.columns, row)) for row in rows]
         trace.result_columns = build.columns
+        per_category = plan.question_subject == "split_leaders"
         if not dict_rows:
             trace.final_answer_metadata = {"status": "no_rows_after_split_sample_filter", "columns": build.columns}
             return self._insufficient_response(
                 question=question,
                 plan=plan,
                 trace=trace,
-                detail="The split comparison was understood, but no entity met the minimum sample on both split sides.",
+                detail=("No batter met the minimum sample in either lighting category."
+                        if per_category else
+                        "The split comparison was understood, but no entity met the minimum sample on both split sides."),
                 suggestions=["Lower the minimum sample threshold or choose a broader split."],
             )
 
@@ -753,7 +756,7 @@ class SemanticAnalyticsService:
                     ],
                 )
         summary = self._split_summary_for_rows(plan, split_build, dict_rows)
-        split_chart = select_chart(plan, table)
+        split_chart = None if per_category else select_chart(plan, table)
         trace.final_answer_metadata = {
             "status": "supported",
             "row_count": len(dict_rows),
@@ -763,6 +766,9 @@ class SemanticAnalyticsService:
             "split_b": split_build.split_b_label,
         }
         trace.log()
+        notes = self._trace_notes(trace, plan)
+        if not per_category:
+            notes.append(self._split_eligibility_note(plan, split_build.minimum_sample))
         return QueryResponse(
             status=EvidenceStatus.supported,
             interpretation=self._interpretation(question, plan),
@@ -779,10 +785,7 @@ class SemanticAnalyticsService:
                     table=table,
                 )
             ],
-            evidence_notes=[
-                *self._trace_notes(trace, plan),
-                self._split_eligibility_note(plan, split_build.minimum_sample),
-            ],
+            evidence_notes=notes,
             citations=[
                 Citation(
                     label="ODI ball-by-ball records",
@@ -1924,7 +1927,7 @@ class SemanticAnalyticsService:
         total, unavailable, matched = (int(value or 0) for value in rows[0])
         return (
             f"Of {total:,} {unit_label} by {person[1]} in the other requested filters, "
-            f"{unavailable:,} had no recorded {state_field.label} and were excluded; "
+            f"{unavailable:,} had no available {state_field.label} and were excluded; "
             f"{matched:,} met the condition."
         )
 
@@ -2146,6 +2149,14 @@ class SemanticAnalyticsService:
         split_build: split_compare_executor.SplitCompareBuild,
         rows: list[dict[str, object]],
     ) -> TableBlock:
+        if plan.question_subject == "split_leaders":
+            return TableBlock(
+                title="Run leaders by match lighting",
+                columns=["Match Lighting", "Batter", "Runs Scored", "Balls Faced", "Matches"],
+                rows=[[_display_value(row[key]) for key in (
+                    "split_value", "batter", "metric_value", "sample_size", "matches"
+                )] for row in rows],
+            )
         entity_column = plan.group_by[0] if plan.group_by else plan.entity
         columns = [
             entity_column,
@@ -2169,6 +2180,18 @@ class SemanticAnalyticsService:
         rows: list[dict[str, object]],
     ) -> SummaryBlock:
         top = rows[0]
+        if plan.question_subject == "split_leaders":
+            leaders = []
+            for category in (split_build.split_a_label, split_build.split_b_label):
+                ranked = [row for row in rows if row["split_value"] == category]
+                if not ranked:
+                    leaders.append(f"No eligible batter for {category}es.")
+                    continue
+                best = ranked[0]["metric_value"]
+                names = ", ".join(str(row["batter"]) for row in ranked if row["metric_value"] == best)
+                leaders.append(f"{names} led in {category}es with {int(best):,} runs.")
+            scope = f"The records used cover {top['first_match']} to {top['last_match']}."
+            return SummaryBlock(title="Answer", body=" ".join([*leaders, scope]))
         entity_column = plan.group_by[0] if plan.group_by else plan.entity
         subject = str(top.get(entity_column) or "the top entity")
         metric_unit = METRICS[plan.metric].unit

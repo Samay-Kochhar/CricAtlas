@@ -10,12 +10,11 @@ from backend.app.services.chat_service import ChatReply
 
 def test_services_refresh_when_multiformat_data_arrives(monkeypatch, tmp_path):
     monkeypatch.setattr(streamlit_app, 'ROOT', tmp_path)
-    monkeypatch.setattr(streamlit_app, 'DB_PATH', tmp_path / 'odi.duckdb')
     monkeypatch.delenv('MULTIFORMAT_DUCKDB_PATH', raising=False)
     database = tmp_path / 'data/cricket_all.duckdb'
     database.parent.mkdir()
     streamlit_app.initialize_services.clear()
-    with patch('scripts.bootstrap_data.ensure_database'), patch('backend.app.bootstrap.get_services') as factory:
+    with patch('backend.app.bootstrap.get_services') as factory:
         factory.side_effect = lambda: {'multiformat_available': database.exists()}
         assert not streamlit_app.initialize_services()['multiformat_available']
         database.write_bytes(b'fixture')

@@ -14,8 +14,6 @@ RUN pip install --no-cache-dir \
     "uvicorn>=0.34.0"
 
 COPY backend /app/backend
-COPY ingestion /app/ingestion
-COPY scripts/bootstrap_data.py /app/scripts/bootstrap_data.py
 
 EXPOSE 8000
 

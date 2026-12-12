@@ -12,7 +12,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "frontend"
-DATABASE = ROOT / "data" / "odi_analytics.duckdb"
 CONDA_ENV = "odi-analyst-workbench"
 
 
@@ -100,13 +99,13 @@ def _terminate(processes: list[subprocess.Popen[bytes]]) -> None:
 
 
 def run(*, backend_only: bool, frontend_only: bool) -> int:
-    if not frontend_only and not DATABASE.exists():
-        raise RuntimeError(
-            f"Database not found at {DATABASE}. Run ingestion/app/load_odi_csv.py before starting CricAtlas."
-        )
-
     commands: list[tuple[list[str], Path]] = []
     if not frontend_only:
+        from backend.app.config import AppConfig
+
+        database = AppConfig.from_env().duckdb_path
+        if not database.is_file():
+            raise RuntimeError(f"Place the approved cricket records at {database} before starting CricAtlas.")
         commands.append((_backend_command(), ROOT))
     if not backend_only:
         commands.append((_frontend_command(), FRONTEND))
@@ -151,4 +150,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if not __package__:
+        sys.path.insert(0, str(ROOT))
     raise SystemExit(main())

@@ -118,6 +118,24 @@ REAL_DB = Path(__file__).resolve().parents[2] / "data" / "cricket_all.duckdb"
 
 
 @pytest.mark.skipif(not REAL_DB.exists(), reason="the all-format records are not on this computer")
+@pytest.mark.parametrize(("division", "competition", "gender", "player", "runs"), [
+    ("men's", "ICC Men's T20 World Cup", "male", "Rahmanullah Gurbaz", 281),
+    ("women’s", "ICC Women's T20 World Cup", "female", "L Wolvaardt", 223),
+])
+def test_t20_world_cup_rankings_use_the_named_tournament(division, competition, gender, player, runs):
+    question = f"Who scored the most runs in the 2024 {division} T20 World Cup?"
+    scope = detect_scope(question)
+    assert scope.flt.competition == competition
+    assert scope.flt.gender == gender
+    answer = MultiFormatChat(MultiFormatService(REAL_DB)).answer(question)
+    assert answer.query_response.status.value == "supported", answer.message
+    table = answer.query_response.tables[0]
+    top = dict(zip(table.columns, table.rows[0]))
+    assert top["name"] == player
+    assert top["runs"] == runs
+
+
+@pytest.mark.skipif(not REAL_DB.exists(), reason="the all-format records are not on this computer")
 @pytest.mark.parametrize("question", ["Virat Kohli runs in T20Is and the IPL", "Virat Kohli runs across all formats"])
 def test_several_formats_get_one_row_each_and_a_combined_total(question) -> None:
     answer = MultiFormatChat(MultiFormatService(REAL_DB)).answer(question)

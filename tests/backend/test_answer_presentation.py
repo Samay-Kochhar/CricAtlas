@@ -177,7 +177,6 @@ def test_pending_format_state_survives_a_round_trip():
 
 def test_chosen_format_question_is_answered_like_a_fresh_question(monkeypatch):
     """Regression: clicking 'ODIs' once led the ODI rules to ask 'Which ODI venue do you mean?'."""
-    import os
     from backend.app.bootstrap import get_services
 
     monkeypatch.setenv("CRICATLAS_ASK_FOR_FORMAT", "true")
@@ -190,6 +189,8 @@ def test_chosen_format_question_is_answered_like_a_fresh_question(monkeypatch):
             pytest.skip("the all-format records are not on this computer")
         reply = chat.reply(asked.clarification_options[0].message, [], asked.conversation_state)
         assert reply.mode == "analysis", reply.message
-        assert "93.51 vs 92.64" in reply.message
+        fresh = chat.reply(f"{QUESTION.rstrip('?')} in ODIs?", [])
+        assert reply.query_response.tables == fresh.query_response.tables
+        assert reply.message == fresh.message
     finally:
         get_services.cache_clear()

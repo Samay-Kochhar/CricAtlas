@@ -4,8 +4,8 @@ SELECT
   TRY_CAST(year AS INTEGER) AS year,
   COUNT(*) AS balls_faced,
   SUM(TRY_CAST(batruns AS INTEGER)) AS runs_scored,
-  SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 4 THEN 1 ELSE 0 END) AS fours,
-  SUM(CASE WHEN TRY_CAST(batruns AS INTEGER) = 6 THEN 1 ELSE 0 END) AS sixes,
+  COUNT(*) FILTER (WHERE outcome = 'four') AS fours,
+  COUNT(*) FILTER (WHERE outcome = 'six') AS sixes,
   AVG(TRY_CAST(control AS DOUBLE)) AS avg_control
 FROM analytics.deliveries_v1
 GROUP BY 1, 2;

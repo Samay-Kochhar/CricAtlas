@@ -92,6 +92,9 @@ def test_structured_generation_reports_safe_http_status_for_quota_failure(monkey
 
 
 def test_live_chat_prefers_database_rules_and_uses_one_pro_model(monkeypatch, tmp_path, caplog) -> None:
+    import duckdb
+
+    from backend.app.config import AppConfig
     from tests.backend.multiformat_fixture import build_fixture_db
 
     monkeypatch.setenv("APP_ENV", "production")
@@ -102,7 +105,20 @@ def test_live_chat_prefers_database_rules_and_uses_one_pro_model(monkeypatch, tm
     monkeypatch.setenv("GEMINI_PRO_MODEL", "gemini-2.5-flash")
     monkeypatch.setenv("MULTIFORMAT_PLANNER_ENABLED", "true")
     monkeypatch.setenv("MULTIFORMAT_INVESTIGATION_ENABLED", "true")
-    monkeypatch.setenv("MULTIFORMAT_DUCKDB_PATH", str(build_fixture_db(tmp_path)))
+    shared = AppConfig.from_env().duckdb_path
+    fixture = build_fixture_db(tmp_path)
+    with duckdb.connect(str(fixture)) as db:
+        source = str(shared).replace("'", "''")
+        db.execute(f"ATTACH '{source}' AS source (READ_ONLY)")
+        db.execute(
+            "CREATE TABLE analytics.deliveries_v1 AS SELECT * FROM source.analytics.deliveries_v1 "
+            "WHERE bowl = 'Jasprit Bumrah'"
+        )
+        db.execute(
+            "CREATE TABLE analytics.player_lookup AS SELECT * FROM source.analytics.player_lookup "
+            "WHERE player_name = 'Jasprit Bumrah'"
+        )
+    monkeypatch.setenv("MULTIFORMAT_DUCKDB_PATH", str(fixture))
     calls = []
 
     def fake_post(url: str, **kwargs: Any) -> _FakeResponse:
@@ -659,9 +675,24 @@ def test_typed_batter_comparison_preserves_players_style_metric_and_sample_in_li
         "Dismissals",
         "Matches",
     ]
-    assert response.summaries[0].body == (
-        "Shreyas Iyer had a higher batting average than KL Rahul by a clear margin: 71.4 vs 54."
+    repository = AnalyticsRepository(AppConfig.from_env().duckdb_path)
+    stats = repository._fetchall(
+        """
+        SELECT bat, sum(CAST(batruns AS INTEGER)) FILTER (WHERE ballfaced = '1'),
+               count(*) FILTER (WHERE ballfaced = '1'),
+               count(*) FILTER (WHERE out = 'True' AND p_out = p_bat
+                   AND dismissal NOT IN ('not out', 'retired not out (hurt)')),
+               count(DISTINCT p_match)
+        FROM analytics.deliveries_v1
+        WHERE bat IN ('Shreyas Iyer', 'KL Rahul') AND bowl_kind = 'spin bowler'
+        GROUP BY bat
+        """
     )
+    expected = {name: [round(runs / outs, 2), balls, outs, matches] for name, runs, balls, outs, matches in stats}
+    assert {row[0]: row[1:] for row in response.tables[0].rows} == expected
+    leader, other = sorted(expected, key=lambda player: expected[player][0], reverse=True)
+    assert response.summaries[0].body.startswith(f"{leader} had a higher batting average than {other}")
+    assert f"{expected[leader][0]:g} vs {expected[other][0]:g}" in response.summaries[0].body
 
 
 def test_typed_bowler_comparison_preserves_phase_and_bowler_metrics_in_live_chat() -> None:

@@ -6,14 +6,10 @@ import os
 from pathlib import Path
 from typing import Any
 
-import plotly.graph_objects as go
 import streamlit as st
 
 
 ROOT = Path(__file__).resolve().parent
-DATA_DIR = ROOT / "data"
-CSV_PATH = DATA_DIR / "odi_bbb-25.csv"
-DB_PATH = DATA_DIR / "odi_analytics.duckdb"
 LOGGER = logging.getLogger("cricatlas.streamlit")
 CHAT_INPUT_KEY = "atlas_chat_input"
 VOICE_DRAFT_KEY = "atlas_voice_draft"
@@ -28,9 +24,8 @@ SECRET_KEYS = (
     "GEMINI_COMPLEX_MODEL",
     "MULTIFORMAT_PLANNER_MODEL",
     "MULTIFORMAT_INVESTIGATION_MODEL",
-    "CRICATLAS_DATA_URL",
-    "CRICATLAS_DATA_SHA256",
-    "CRICATLAS_DATA_ARCHIVE_MEMBER",
+    "MULTIFORMAT_DUCKDB_PATH",
+    "CRICATLAS_RECORDS_MANIFEST",
     "CRICATLAS_LOCAL_VOICE",
     "CRICATLAS_HOSTED_VOICE",
 )
@@ -49,7 +44,6 @@ def apply_cloud_secrets() -> None:
         pass
 
     os.environ.setdefault("APP_ENV", "production")
-    os.environ.setdefault("DUCKDB_PATH", str(DB_PATH))
     os.environ.setdefault("USE_SEMANTIC_ANALYTICS_V2", "true")
     os.environ.setdefault("SEMANTIC_V2_DEV_FALLBACK", "false")
     # Ask "which format?" rather than quietly answering a format-less question from ODIs.
@@ -66,11 +60,22 @@ def _database_signature(path: Path) -> tuple[str, int | None, int | None]:
         return str(path), None, None
 
 
+def _multiformat_database_path() -> Path:
+    from backend.app.config import resolve_records_path
+
+    return resolve_records_path(ROOT)
+
+
+@st.cache_resource(show_spinner=False)
+def _check_cricket_records(signature: tuple[str, int | None, int | None]) -> None:
+    from scripts.bootstrap_multiformat import check_multiformat_database
+
+    check_multiformat_database(Path(signature[0]))
+
+
 def _service_signature() -> tuple:
-    multi = Path(os.getenv("MULTIFORMAT_DUCKDB_PATH") or ROOT / "data" / "cricket_all.duckdb")
     return (
-        _database_signature(Path(os.getenv("DUCKDB_PATH") or DB_PATH)),
-        _database_signature(multi),
+        _database_signature(_multiformat_database_path()),
         tuple(os.getenv(name, "") for name in (
             "GEMINI_PRO_MODEL", "MULTIFORMAT_PLANNER_ENABLED", "MULTIFORMAT_INVESTIGATION_ENABLED",
             "MULTIFORMAT_PLANNER_MODEL", "MULTIFORMAT_PLANNER_OFFLINE",
@@ -86,17 +91,6 @@ def initialize_services(service_bundle_version: int = SERVICE_BUNDLE_VERSION) ->
 @st.cache_resource(show_spinner=False)
 def _initialize_services_cached(service_bundle_version: int, data_signature: tuple) -> dict[str, Any]:
     del service_bundle_version, data_signature
-    from scripts.bootstrap_data import ensure_database
-
-    ensure_database(
-        root=ROOT,
-        csv_path=CSV_PATH,
-        db_path=DB_PATH,
-        source_url=os.getenv("CRICATLAS_DATA_URL"),
-        expected_sha256=os.getenv("CRICATLAS_DATA_SHA256"),
-        archive_member=os.getenv("CRICATLAS_DATA_ARCHIVE_MEMBER"),
-    )
-
     from backend.app.bootstrap import get_services
     from backend.app.api.routes.multiformat import get_multiformat_service
 
@@ -108,26 +102,21 @@ def _initialize_services_cached(service_bundle_version: int, data_signature: tup
 def initialize_player_explorer_services(
     service_bundle_version: int = PLAYER_EXPLORER_BUNDLE_VERSION,
 ) -> dict[str, Any]:
-    return _initialize_player_services_cached(service_bundle_version, _database_signature(DB_PATH))
+    return _initialize_player_services_cached(
+        service_bundle_version, _database_signature(_multiformat_database_path())
+    )
 
 
 @st.cache_resource(show_spinner=False)
-def _initialize_player_services_cached(service_bundle_version: int, data_signature: tuple) -> dict[str, Any]:
-    del service_bundle_version, data_signature
-    from scripts.bootstrap_data import ensure_database
-
-    ensure_database(
-        root=ROOT,
-        csv_path=CSV_PATH,
-        db_path=DB_PATH,
-        source_url=os.getenv("CRICATLAS_DATA_URL"),
-        expected_sha256=os.getenv("CRICATLAS_DATA_SHA256"),
-        archive_member=os.getenv("CRICATLAS_DATA_ARCHIVE_MEMBER"),
-    )
+def _initialize_player_services_cached(
+    service_bundle_version: int, data_signature: tuple
+) -> dict[str, Any]:
+    del service_bundle_version
+    db_path = Path(data_signature[0])
 
     from backend.app.db.repository import AnalyticsRepository
 
-    repository = AnalyticsRepository(DB_PATH)
+    repository = AnalyticsRepository(db_path)
     return {
         "repository": repository,
         "player_names": tuple(repository.list_player_names()),
@@ -152,6 +141,8 @@ def initialize_matchup_explorer_services() -> dict[str, Any]:
 
 
 def render_chart(chart: Any) -> None:
+    import plotly.graph_objects as go
+
     points = [point for point in chart.series if isinstance(point, dict)]
     labels = [str(point.get("label", "")) for point in points]
     values = [float(point.get("value", 0) or 0) for point in points]
@@ -498,6 +489,9 @@ def voice_model_size() -> str:
 def load_voice_model(model_size: str, device: str):
     from faster_whisper import WhisperModel
 
+    packaged_base = ROOT / "models" / "whisper-base"
+    if model_size == "base" and (packaged_base / "model.bin").is_file():
+        model_size = str(packaged_base)
     if device == "mps":
         try:
             return WhisperModel(model_size, device=device, compute_type="float16")
@@ -658,7 +652,7 @@ def render_page() -> None:
     # records before either chat or an explorer creates its database services.
     from scripts.bootstrap_multiformat import ensure_multiformat_database
 
-    multiformat_path = Path(os.getenv("MULTIFORMAT_DUCKDB_PATH") or DATA_DIR / "cricket_all.duckdb")
+    multiformat_path = _multiformat_database_path()
     if not multiformat_path.is_file():
         try:
             with st.spinner("Downloading cricket records for all formats. This is needed only on the first start…"):
@@ -667,6 +661,12 @@ def render_page() -> None:
             LOGGER.exception("Could not download the all-format cricket records")
             st.error("The website could not download the cricket records for all formats. Please reload to try again.")
             st.stop()
+    try:
+        _check_cricket_records(_database_signature(multiformat_path))
+    except Exception:
+        LOGGER.exception("The all-format cricket records are incomplete")
+        st.error("The website needs the prepared cricket file that includes men's ODI records.")
+        st.stop()
 
     with st.sidebar:
         st.markdown("### CricAtlas")
@@ -686,7 +686,8 @@ def render_page() -> None:
                 st.session_state.pop(VOICE_REVIEW_KEY, None)
                 st.rerun()
         st.divider()
-        st.caption("Private testing deployment")
+        if os.getenv("VERCEL_ENV") != "production":
+            st.caption("Private testing deployment")
         st.caption(
             "Chat and the four explorers cover Tests, ODIs, T20Is, the IPL and other leagues, The Hundred "
             "and domestic cricket, men's and women's, using the shared CricAtlas analytics engine."
@@ -752,36 +753,42 @@ def render_page() -> None:
     if "conversation_state" not in st.session_state:
         st.session_state.conversation_state = None
 
+    examples_panel = None
     if not st.session_state.messages:
         examples = (
             "How many ODI runs has Virat Kohli scored?",
             "Compare Rohit Sharma and Virat Kohli's ODI batting strike rate.",
             "Show Jasprit Bumrah's ODI bowling economy by phase.",
         )
-        columns = st.columns(len(examples))
-        for index, example in enumerate(examples):
-            if columns[index].button(example, key=f"example-{index}", width="stretch"):
-                st.session_state.pending_prompt = example
-                st.rerun()
+        examples_panel = st.empty()
+        with examples_panel.container():
+            columns = st.columns(len(examples))
+            for index, example in enumerate(examples):
+                columns[index].button(
+                    example, key=f"example-{index}", width="stretch",
+                    on_click=st.session_state.update, kwargs={"pending_prompt": example},
+                )
 
-    streaming_message = st.session_state.pop("streaming_message", None)
     for message_index, message in enumerate(st.session_state.messages):
         with st.chat_message(message["role"]):
             if message["role"] == "assistant" and message.get("reply"):
-                render_reply(message["reply"], message_index, stream=message_index == streaming_message)
+                render_reply(message["reply"], message_index)
             else:
                 st.markdown(message["content"])
 
     question = read_chat_question()
     if not question:
         return
+    if examples_panel is not None:
+        examples_panel.empty()
 
     st.session_state.messages.append({"role": "user", "content": question})
     with st.chat_message("user"):
         st.markdown(question)
 
+    pending_answer = st.empty()
     try:
-        with st.chat_message("assistant"):
+        with pending_answer.container(), st.chat_message("assistant"):
             with st.spinner("Loading the cricket records…"):
                 services = initialize_services(SERVICE_BUNDLE_VERSION)
             from backend.app.services.chat_service import ChatHistoryTurn
@@ -820,7 +827,6 @@ def render_page() -> None:
     st.session_state.messages.append(
         {"role": "assistant", "content": reply.message, "reply": reply_data, "base_reply": reply_data}
     )
-    st.session_state.streaming_message = len(st.session_state.messages) - 1
     st.session_state.history.extend(
         [
             {"role": "user", "content": question},
@@ -831,7 +837,8 @@ def render_page() -> None:
     st.session_state.conversation_state = (
         conversation_state.model_dump(mode="json") if conversation_state else None
     )
-    st.rerun()
+    with pending_answer.container(), st.chat_message("assistant"):
+        render_reply(reply_data, len(st.session_state.messages) - 1, stream=True)
 
 
 if __name__ == "__main__":
