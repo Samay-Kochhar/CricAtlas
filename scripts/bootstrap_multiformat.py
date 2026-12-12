@@ -9,7 +9,7 @@ import shutil
 import tempfile
 import threading
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import duckdb
 
@@ -38,13 +38,29 @@ def ensure_multiformat_database(db_path: Path, manifest_path: Path | None = None
     with _LOCK:
         if db_path.is_file():
             return db_path
-        manifest_path = manifest_path or Path(os.getenv("CRICATLAS_RECORDS_MANIFEST") or MANIFEST)
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        inline = os.getenv("CRICATLAS_RECORDS_MANIFEST_JSON") if manifest_path is None else None
+        if inline:
+            try:
+                manifest = json.loads(inline)
+                source_url = manifest["url"]
+                if urlsplit(source_url).scheme != "https" or not urlsplit(source_url).hostname:
+                    raise ValueError
+            except (TypeError, KeyError, ValueError):
+                raise DataBootstrapError("The private cricket download manifest is invalid.") from None
+        else:
+            manifest_path = manifest_path or Path(os.getenv("CRICATLAS_RECORDS_MANIFEST") or MANIFEST)
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            source_url = urljoin(manifest_path.resolve().as_uri(), manifest["url"])
         db_path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="cricatlas-records-", dir=db_path.parent) as work:
             archive = Path(work) / "records.gz"
             prepared = Path(work) / "records.duckdb"
-            _download(urljoin(manifest_path.resolve().as_uri(), manifest["url"]), archive)
+            try:
+                _download(source_url, archive)
+            except DataBootstrapError:
+                if inline:
+                    raise DataBootstrapError("The private cricket download failed.") from None
+                raise
             if _sha256(archive) != manifest["sha256"]:
                 raise DataBootstrapError("The cricket records download was incomplete or changed. Please retry.")
             with gzip.open(archive, "rb") as source, prepared.open("wb") as target:

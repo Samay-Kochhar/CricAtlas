@@ -58,3 +58,28 @@ def test_existing_database_is_never_modified(tmp_path):
     target.write_bytes(b"existing records must remain untouched")
     assert ensure_multiformat_database(target, tmp_path / "absent.json") == target
     assert target.read_bytes() == b"existing records must remain untouched"
+
+
+def test_host_config_installs_a_checked_private_archive(tmp_path, monkeypatch):
+    manifest, target = download_fixture(tmp_path)
+    metadata = json.loads(manifest.read_text())
+    metadata["url"] = "https://example.test/records.gz?signature=private"
+    monkeypatch.setenv("CRICATLAS_RECORDS_MANIFEST_JSON", json.dumps(metadata))
+
+    def download(url, destination):
+        assert url == metadata["url"]
+        destination.write_bytes((tmp_path / "records.gz").read_bytes())
+
+    monkeypatch.setattr("scripts.bootstrap_multiformat._download", download)
+    assert ensure_multiformat_database(target) == target
+
+
+def test_private_download_error_omits_signed_url(tmp_path, monkeypatch):
+    monkeypatch.setenv("CRICATLAS_RECORDS_MANIFEST_JSON", '{"url":"https://example.test/?signature=private"}')
+
+    def download(url, destination):
+        raise DataBootstrapError(url)
+
+    monkeypatch.setattr("scripts.bootstrap_multiformat._download", download)
+    with pytest.raises(DataBootstrapError, match=r"^The private cricket download failed\.$"):
+        ensure_multiformat_database(tmp_path / "records.duckdb")
