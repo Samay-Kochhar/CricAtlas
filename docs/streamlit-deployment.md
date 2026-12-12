@@ -86,8 +86,10 @@ conda run --no-capture-output -n odi-analyst-workbench python -m pytest tests/st
 2. In Streamlit Community Cloud, create an app from the repository.
 3. Set the entrypoint to `streamlit_app.py`.
 4. For the existing site, keep its current Streamlit address.
-5. In **Advanced settings → Secrets**, set a Gemini key if needed and point
-   `CRICATLAS_RECORDS_MANIFEST` to the approved download manifest on the host.
+5. In **Advanced settings → Secrets**, set a Gemini key if needed. Set
+   `CRICATLAS_RECORDS_GIT_REPOSITORY` to the private snapshot repository in
+   `owner/repository` form. Set `CRICATLAS_RECORDS_GIT_KEY` to its read-only
+   deploy key. For a file already on the host, use `MULTIFORMAT_DUCKDB_PATH`.
 6. Deploy once the approved records are available.
 
 The hosted Ask Atlas microphone uses Whisper Base and downloads the model on
@@ -96,6 +98,13 @@ to the app's Streamlit secrets.
 
 The first start on a fresh host downloads and verifies the prepared file. Later
 starts reuse it while the host retains that file.
+
+The private repository's `main` branch holds `manifest.json` and the ordered
+`records-aa`, `records-ab`, and subsequent parts of the gzip archive. Keep each
+part below GitHub's file size limit. Publish all parts and the manifest in one
+commit. The app checks the combined archive and the database before it installs
+the file. To test a new snapshot on a host that already has the old file, set
+`MULTIFORMAT_DUCKDB_PATH` to a new file path before the restart.
 
 ## All-format records on the website
 

@@ -5,7 +5,10 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import re
+import shlex
 import shutil
+import subprocess
 import tempfile
 import threading
 from pathlib import Path
@@ -17,6 +20,8 @@ from scripts.bootstrap_data import DataBootstrapError, _download, _sha256
 
 _LOCK = threading.Lock()
 MANIFEST = Path(__file__).resolve().parents[1] / "data" / "multiformat-download.json"
+# GitHub's published Ed25519 host key, pinned for SSH over port 443.
+GITHUB_HOST_KEY = "[ssh.github.com]:443 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n"
 
 
 def check_multiformat_database(db_path: Path) -> None:
@@ -31,6 +36,81 @@ def check_multiformat_database(db_path: Path) -> None:
                 raise DataBootstrapError(f"The prepared cricket records have no rows in {table}.")
 
 
+def _download_private_repository(repository: str, archive: Path) -> dict:
+    deploy_key = os.getenv("CRICATLAS_RECORDS_GIT_KEY")
+    if not deploy_key or not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repository):
+        raise DataBootstrapError("Set the private GitHub repository and its read-only deploy key.")
+    with tempfile.TemporaryDirectory(dir=archive.parent) as checkout:
+        workspace = Path(checkout)
+        key_file = workspace / "deploy-key"
+        key_file.touch(mode=0o600)
+        key_file.write_text(deploy_key.rstrip() + "\n", encoding="utf-8")
+        known_hosts = workspace / "known_hosts"
+        known_hosts.write_text(GITHUB_HOST_KEY, encoding="ascii")
+        source = workspace / "records"
+        ssh = shlex.join([
+            "ssh", "-F", "/dev/null", "-i", str(key_file), "-o", "IdentitiesOnly=yes",
+            "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "HostKeyAlgorithms=ssh-ed25519",
+            "-o", "ConnectTimeout=15", "-o", f"UserKnownHostsFile={known_hosts}",
+        ])
+        try:
+            subprocess.run(
+                ["git", "clone", "--quiet", "--depth", "1", "--single-branch", "--branch", "main",
+                 f"ssh://git@ssh.github.com:443/{repository}.git", str(source)],
+                env={**os.environ, "GIT_SSH_COMMAND": ssh, "GIT_TERMINAL_PROMPT": "0"},
+                check=True, timeout=120, capture_output=True,
+            )
+        except (OSError, subprocess.SubprocessError):
+            raise DataBootstrapError("Streamlit could not read the private cricket repository.") from None
+
+        manifest_path = source / "manifest.json"
+        if manifest_path.is_symlink():
+            raise DataBootstrapError("The private cricket archive manifest must be a regular file.")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        parts = manifest.get("parts")
+        if not isinstance(parts, list) or not parts or any(not isinstance(part, str) for part in parts):
+            raise DataBootstrapError("The private cricket archive must list its parts in order.")
+        if parts != sorted(set(parts)):
+            raise DataBootstrapError("The private cricket archive has duplicate or unordered parts.")
+        with archive.open("wb") as write:
+            for name in parts:
+                if not re.fullmatch(r"records-[a-z]{2}", name):
+                    raise DataBootstrapError("The private cricket archive contains an invalid part name.")
+                part = source / name
+                if part.is_symlink():
+                    raise DataBootstrapError("The private cricket archive parts must be regular files.")
+                with part.open("rb") as read:
+                    shutil.copyfileobj(read, write, length=1024 * 1024)
+        return manifest
+
+
+def _download_archive(archive: Path, manifest_path: Path | None) -> dict:
+    repository = os.getenv("CRICATLAS_RECORDS_GIT_REPOSITORY") if manifest_path is None else None
+    if repository:
+        return _download_private_repository(repository, archive)
+    inline = os.getenv("CRICATLAS_RECORDS_MANIFEST_JSON") if manifest_path is None else None
+    if inline:
+        try:
+            manifest = json.loads(inline)
+            source_url = manifest["url"]
+            address = urlsplit(source_url)
+            if address.scheme != "https" or not address.hostname:
+                raise ValueError
+        except (TypeError, KeyError, ValueError):
+            raise DataBootstrapError("The private cricket download manifest is invalid.") from None
+    else:
+        manifest_path = manifest_path or Path(os.getenv("CRICATLAS_RECORDS_MANIFEST") or MANIFEST)
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        source_url = urljoin(manifest_path.resolve().as_uri(), manifest["url"])
+    try:
+        _download(source_url, archive)
+    except DataBootstrapError:
+        if inline:
+            raise DataBootstrapError("The private cricket download failed.") from None
+        raise
+    return manifest
+
+
 def ensure_multiformat_database(db_path: Path, manifest_path: Path | None = None) -> Path:
     """Reuse existing records, or verify and atomically place a downloaded copy."""
     if db_path.is_file():
@@ -38,29 +118,11 @@ def ensure_multiformat_database(db_path: Path, manifest_path: Path | None = None
     with _LOCK:
         if db_path.is_file():
             return db_path
-        inline = os.getenv("CRICATLAS_RECORDS_MANIFEST_JSON") if manifest_path is None else None
-        if inline:
-            try:
-                manifest = json.loads(inline)
-                source_url = manifest["url"]
-                if urlsplit(source_url).scheme != "https" or not urlsplit(source_url).hostname:
-                    raise ValueError
-            except (TypeError, KeyError, ValueError):
-                raise DataBootstrapError("The private cricket download manifest is invalid.") from None
-        else:
-            manifest_path = manifest_path or Path(os.getenv("CRICATLAS_RECORDS_MANIFEST") or MANIFEST)
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            source_url = urljoin(manifest_path.resolve().as_uri(), manifest["url"])
         db_path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="cricatlas-records-", dir=db_path.parent) as work:
             archive = Path(work) / "records.gz"
             prepared = Path(work) / "records.duckdb"
-            try:
-                _download(source_url, archive)
-            except DataBootstrapError:
-                if inline:
-                    raise DataBootstrapError("The private cricket download failed.") from None
-                raise
+            manifest = _download_archive(archive, manifest_path)
             if _sha256(archive) != manifest["sha256"]:
                 raise DataBootstrapError("The cricket records download was incomplete or changed. Please retry.")
             with gzip.open(archive, "rb") as source, prepared.open("wb") as target:

@@ -1,6 +1,7 @@
 import gzip
 import hashlib
 import json
+from pathlib import Path
 
 import duckdb
 import pytest
@@ -83,3 +84,26 @@ def test_private_download_error_omits_signed_url(tmp_path, monkeypatch):
     monkeypatch.setattr("scripts.bootstrap_multiformat._download", download)
     with pytest.raises(DataBootstrapError, match=r"^The private cricket download failed\.$"):
         ensure_multiformat_database(tmp_path / "records.duckdb")
+
+
+def test_private_repository_bootstraps_the_combined_archive(tmp_path, monkeypatch):
+    manifest, target = download_fixture(tmp_path)
+    metadata = json.loads(manifest.read_text())
+    metadata["parts"] = ["records-aa", "records-ab"]
+    payload = (tmp_path / "records.gz").read_bytes()
+    monkeypatch.setenv("CRICATLAS_RECORDS_GIT_REPOSITORY", "owner/private-records")
+    monkeypatch.setenv("CRICATLAS_RECORDS_GIT_KEY", "private test key")
+
+    def clone(args, **kwargs):
+        assert "ssh://git@ssh.github.com:443/owner/private-records.git" in args
+        assert "--depth" in args
+        assert "StrictHostKeyChecking=yes" in kwargs["env"]["GIT_SSH_COMMAND"]
+        checkout = Path(args[-1])
+        checkout.mkdir()
+        (checkout / "manifest.json").write_text(json.dumps(metadata))
+        (checkout / "records-aa").write_bytes(payload[:15])
+        (checkout / "records-ab").write_bytes(payload[15:])
+
+    monkeypatch.setattr("scripts.bootstrap_multiformat.subprocess.run", clone)
+    assert ensure_multiformat_database(target) == target
+    assert list(target.parent.iterdir()) == [target]
