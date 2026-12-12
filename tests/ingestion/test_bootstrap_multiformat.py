@@ -107,3 +107,22 @@ def test_private_repository_bootstraps_the_combined_archive(tmp_path, monkeypatc
     monkeypatch.setattr("scripts.bootstrap_multiformat.subprocess.run", clone)
     assert ensure_multiformat_database(target) == target
     assert list(target.parent.iterdir()) == [target]
+
+
+def test_private_repository_uses_configured_backup_if_clone_fails(tmp_path, monkeypatch):
+    manifest, target = download_fixture(tmp_path)
+    metadata = json.loads(manifest.read_text())
+    metadata["url"] = "https://example.test/records.gz"
+    monkeypatch.setenv("CRICATLAS_RECORDS_GIT_REPOSITORY", "owner/private-records")
+    monkeypatch.setenv("CRICATLAS_RECORDS_MANIFEST_JSON", json.dumps(metadata))
+
+    def failed_clone(repository, archive):
+        raise DataBootstrapError("GitHub rejected the read-only deploy key.")
+
+    def backup(url, archive):
+        assert url == metadata["url"]
+        archive.write_bytes((tmp_path / "records.gz").read_bytes())
+
+    monkeypatch.setattr("scripts.bootstrap_multiformat._download_private_repository", failed_clone)
+    monkeypatch.setattr("scripts.bootstrap_multiformat._download", backup)
+    assert ensure_multiformat_database(target) == target

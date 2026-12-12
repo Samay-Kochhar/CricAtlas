@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import logging
 import os
 import re
 import shlex
@@ -22,6 +23,7 @@ _LOCK = threading.Lock()
 MANIFEST = Path(__file__).resolve().parents[1] / "data" / "multiformat-download.json"
 # GitHub's published Ed25519 host key, pinned for SSH over port 443.
 GITHUB_HOST_KEY = "[ssh.github.com]:443 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n"
+LOGGER = logging.getLogger(__name__)
 
 
 def check_multiformat_database(db_path: Path) -> None:
@@ -60,8 +62,20 @@ def _download_private_repository(repository: str, archive: Path) -> dict:
                 env={**os.environ, "GIT_SSH_COMMAND": ssh, "GIT_TERMINAL_PROMPT": "0"},
                 check=True, timeout=120, capture_output=True,
             )
-        except (OSError, subprocess.SubprocessError):
-            raise DataBootstrapError("Streamlit could not read the private cricket repository.") from None
+        except FileNotFoundError:
+            raise DataBootstrapError("Git is unavailable on the cricket host.") from None
+        except subprocess.TimeoutExpired:
+            raise DataBootstrapError("The private GitHub download timed out.") from None
+        except subprocess.CalledProcessError as exc:
+            stderr = (exc.stderr or b"").lower()
+            reasons = {
+                b"not found": "Git or SSH could not find the private repository or its client.",
+                b"permission denied": "GitHub rejected the read-only deploy key.",
+                b"host key verification failed": "SSH could not verify the GitHub host key.",
+                b"connection timed out": "The host could not connect to GitHub over SSH.",
+            }
+            reason = next((message for pattern, message in reasons.items() if pattern in stderr), None)
+            raise DataBootstrapError(reason or f"The private GitHub download stopped with Git exit code {exc.returncode}.") from None
 
         manifest_path = source / "manifest.json"
         if manifest_path.is_symlink():
@@ -86,9 +100,16 @@ def _download_private_repository(repository: str, archive: Path) -> dict:
 
 def _download_archive(archive: Path, manifest_path: Path | None) -> dict:
     repository = os.getenv("CRICATLAS_RECORDS_GIT_REPOSITORY") if manifest_path is None else None
-    if repository:
-        return _download_private_repository(repository, archive)
     inline = os.getenv("CRICATLAS_RECORDS_MANIFEST_JSON") if manifest_path is None else None
+    if repository:
+        try:
+            manifest = _download_private_repository(repository, archive)
+            manifest["private_github_source"] = True
+            return manifest
+        except (DataBootstrapError, OSError, ValueError) as exc:
+            if not inline:
+                raise
+            LOGGER.warning("The private GitHub download failed. Use the configured backup instead. %s", exc)
     if inline:
         try:
             manifest = json.loads(inline)
@@ -133,4 +154,6 @@ def ensure_multiformat_database(db_path: Path, manifest_path: Path | None = None
             # Another process may have finished while this one was downloading.
             if not db_path.exists():
                 os.replace(prepared, db_path)
+                if manifest.get("private_github_source"):
+                    LOGGER.warning("Installed and checked the cricket database from the private GitHub repository.")
         return db_path
