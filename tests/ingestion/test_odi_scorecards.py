@@ -4,7 +4,7 @@ import json
 import duckdb
 import pytest
 
-from ingestion.app.multiformat.publish import SQL_DIR
+from ingestion.app.multiformat.publish import SQL_DIR, archive_legacy_odi_deliveries
 from scripts import check_odi_scorecards as scorecards
 
 
@@ -80,3 +80,30 @@ def test_verified_scores_remain_until_both_innings_match_the_deliveries():
         """)
         conn.execute(sql)
         assert conn.execute("SELECT count(*) FROM analytics.reviewed_odi_scorecards").fetchone() == (10,)
+
+
+def test_archived_deliveries_keep_source_rows_for_scorecard_matches(tmp_path):
+    source = tmp_path / "old records.duckdb"
+    with duckdb.connect(str(source)) as conn:
+        conn.execute("CREATE SCHEMA analytics")
+        conn.execute("""
+            CREATE TABLE analytics.deliveries_v1 AS
+            SELECT * FROM (VALUES ('408627', '1', '1.1'), ('408627', '1', '1.1'),
+                                 ('448369', '2', '8.3')) AS d(p_match, inns, ball)
+        """)
+
+    combined = tmp_path / "combined.duckdb"
+    with duckdb.connect(str(combined)) as conn:
+        conn.execute("CREATE SCHEMA analytics")
+        conn.execute("""
+            CREATE TABLE analytics.reviewed_odi_scorecards AS
+            SELECT '408627' AS match_id FROM range(2)
+        """)
+        archive_legacy_odi_deliveries(conn, source)
+
+    source.rename(tmp_path / "original.duckdb")
+    with duckdb.connect(str(combined), read_only=True) as conn:
+        assert conn.execute("SELECT * FROM analytics.archived_odi_deliveries").fetchall() == [
+            ("408627", "1", "1.1"),
+            ("408627", "1", "1.1"),
+        ]

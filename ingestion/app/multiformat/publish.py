@@ -191,6 +191,23 @@ def build_shared_odi_tables(conn: duckdb.DuckDBPyConnection) -> None:
         raise RuntimeError("The men's ODI tables do not preserve one row for each shared delivery.")
 
 
+def archive_legacy_odi_deliveries(conn: duckdb.DuckDBPyConnection, source: Path) -> None:
+    """Keep earlier delivery rows for the matches that still need scorecards."""
+    source_path = str(source).replace("'", "''")
+    conn.execute(f"ATTACH '{source_path}' AS legacy_odi (READ_ONLY)")
+    try:
+        conn.execute(
+            """
+            CREATE OR REPLACE TABLE analytics.archived_odi_deliveries AS
+            SELECT d.*
+            FROM legacy_odi.analytics.deliveries_v1 d
+            WHERE d.p_match IN (SELECT match_id FROM analytics.reviewed_odi_scorecards)
+            """
+        )
+    finally:
+        conn.execute("DETACH legacy_odi")
+
+
 def run(conn: duckdb.DuckDBPyConnection, output: Path, sources: Path) -> None:
     staging = output.with_suffix(".staging.duckdb")
     for path in (staging, Path(str(staging) + ".wal")):
@@ -226,6 +243,7 @@ def run(conn: duckdb.DuckDBPyConnection, output: Path, sources: Path) -> None:
         for name, where in VIEWS.items():
             published.execute(f"CREATE OR REPLACE VIEW analytics.{name} AS SELECT * FROM analytics.deliveries WHERE {where}")
         build_shared_odi_tables(published)
+        archive_legacy_odi_deliveries(published, output.parent / "odi_analytics.duckdb")
     finally:
         published.close()
     os.replace(staging, output)
