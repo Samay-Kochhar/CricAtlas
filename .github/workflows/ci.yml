@@ -18,21 +18,78 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt pytest
+      # These tests use small test databases built in memory and a fake Gemini
+      # client. Do not add a Gemini key to this repository's secrets: without it,
+      # no test can make a paid call. tests/conftest.py also turns the AI search off.
+      # Tests that need the full cricket_all.duckdb are not listed here.
       - name: Run data-independent tests
         run: >-
           pytest -q
+          tests/backend/test_analytics_service.py
+          tests/backend/test_answer_composer.py
+          tests/backend/test_canonical_breakdowns.py
+          tests/backend/test_canonical_comparisons.py
+          tests/backend/test_canonical_meaning.py
+          tests/backend/test_canonical_patches.py
+          tests/backend/test_canonical_splits.py
+          tests/backend/test_canonical_trends.py
+          tests/backend/test_chat_service.py
+          tests/backend/test_comparison_insights.py
+          tests/backend/test_explorer_modes.py
+          tests/backend/test_grounded_context.py
+          tests/backend/test_intent_question_suite.py
+          tests/backend/test_metric_catalog.py
+          tests/backend/test_metric_registry_phase1.py
+          tests/backend/test_multiformat_ai_fallback.py
+          tests/backend/test_multiformat_api.py
+          tests/backend/test_multiformat_categories.py
+          tests/backend/test_multiformat_chat.py
+          tests/backend/test_multiformat_event_counts.py
+          tests/backend/test_multiformat_final_contracts.py
+          tests/backend/test_multiformat_model_planner.py
+          tests/backend/test_multiformat_name_boundaries.py
+          tests/backend/test_multiformat_period_breakdowns.py
+          tests/backend/test_multiformat_reader_fallback.py
+          tests/backend/test_multiformat_reading_generalisation.py
+          tests/backend/test_multiformat_response_contract.py
+          tests/backend/test_multiformat_understanding.py
+          tests/backend/test_multiformat_unmatched_qualifiers.py
+          tests/backend/test_odi_dismissal_attribution.py
+          tests/backend/test_player_resolution.py
+          tests/backend/test_query_interpreter.py
+          tests/backend/test_query_route.py
+          tests/backend/test_query_router.py
+          tests/backend/test_response_policy.py
+          tests/backend/test_semantic_analytics_v2.py
+          tests/backend/test_sort_direction_thresholds.py
+          tests/backend/test_venue_bowling_leaderboard.py
+          tests/backend/test_venue_identity.py
+          tests/backend/test_voice_transcript.py
+          tests/evals/test_accuracy_release.py
+          tests/evals/test_build_odi_unseen_benchmark.py
+          tests/evals/test_competitive_release_gate.py
+          tests/evals/test_issue34_holdout.py
+          tests/evals/test_issue34_stability_pack.py
+          tests/evals/test_release_regression.py
+          tests/evals/test_run_cricatlas_benchmark.py
+          tests/evals/test_score_external_benchmark_review.py
           tests/ingestion/test_bootstrap_data.py
+          tests/ingestion/test_bootstrap_multiformat.py
+          tests/ingestion/test_multiformat.py
           tests/ingestion/test_nightly_refresh.py
+          tests/ingestion/test_odi_scorecards.py
           tests/ingestion/test_prepare_vercel_records.py
           tests/ingestion/test_profile_dataset.py
-          tests/backend/test_answer_composer.py
-          tests/backend/test_player_resolution.py
-          tests/backend/test_explorer_modes.py
-          tests/backend/test_venue_bowling_leaderboard.py
           tests/streamlit/test_compare_venue_explorers.py
           tests/streamlit/test_explorer_mode_controls.py
           tests/streamlit/test_explorer_numeric_sorting.py
+          tests/streamlit/test_hosted_data_download.py
+          tests/streamlit/test_issue_21_player_explorer_initialization.py
           tests/streamlit/test_issue_56_venue_leaderboard.py
+          tests/streamlit/test_matchup_explorer.py
+          tests/streamlit/test_player_explorer.py
+          tests/streamlit/test_venue_ranking_controls.py
+          tests/streamlit/test_voice_draft.py
       - name: Compile Python entry points
         run: python -m compileall backend ingestion scripts streamlit_app.py
 
