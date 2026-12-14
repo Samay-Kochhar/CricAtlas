@@ -163,8 +163,8 @@ invariant: unsupported or low-evidence questions must return
       limitation state cleanly (no blank panels).
 - [ ] **Gemini failure resilience** — confirm DB-only answers still return when
       the Gemini call fails or the key is missing.
-- [ ] **Rename** — the product name is `CricAtlas`; the GitHub repo is still
-      `Cricket-LLM`. Rename when convenient.
+- [x] **Rename** — the GitHub repo is now `Samay-Kochhar/CricAtlas`
+      (renamed from `Cricket-LLM` on 2026-12-14).
 
 For acceptance criteria per task, see the **Tasks** section of
 [docs/plan.md](docs/plan.md).

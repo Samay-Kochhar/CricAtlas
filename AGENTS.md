@@ -12,7 +12,7 @@ making a visual assumption.
 
 ### Issue tracker
 
-Issues are tracked in GitHub Issues for `Samay-Kochhar/Cricket-LLM`; external PRs are not a triage surface by default. See `docs/agents/issue-tracker.md`.
+Issues are tracked in GitHub Issues for `Samay-Kochhar/CricAtlas`; external PRs are not a triage surface by default. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

@@ -222,5 +222,3 @@ return `insufficient_evidence`, never invented analysis), not coverage. See
 - Database-derived stats are the primary truth source.
 - The CSV and generated DuckDB are intentionally not committed. Configure the
   automatic source download or place the CSV in `data/` manually.
-- The preferred product name is `CricAtlas`; rename the GitHub repository
-  (`Cricket-LLM`) when convenient.

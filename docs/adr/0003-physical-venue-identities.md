@@ -1,6 +1,6 @@
 # Separate physical ODI ground identity from its display name
 
-Issue: [#52](https://github.com/Samay-Kochhar/Cricket-LLM/issues/52). Decision date: 2026-10-21.
+Issue: [#52](https://github.com/Samay-Kochhar/CricAtlas/issues/52). Decision date: 2026-10-21.
 
 Use the checked-in `backend/app/domain/data/odi_venues.json` registry as the shared
 source for physical-ground IDs, current display names, historical dataset aliases,
