@@ -46,6 +46,7 @@ class Chat:
 def test_format_choice_button_answers_once_without_status_badge(monkeypatch):
     chat = Chat()
     monkeypatch.setattr(streamlit_app, "apply_cloud_secrets", lambda: None)
+    monkeypatch.setattr(streamlit_app, "_prepare_cricket_records", lambda *_: None)
     monkeypatch.setattr(streamlit_app, "initialize_services", lambda *_: {"chat_service": chat})
     app = AppTest.from_string("from streamlit_app import render_page\nrender_page()").run(timeout=30)
     assert all("database" not in button.label for button in app.button)

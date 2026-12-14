@@ -24,6 +24,7 @@ from backend.app.multiformat.understanding import (
     PHASE_MENTIONS,
     SEASON_BREAKDOWN,
     YEAR_BREAKDOWN,
+    metric_thresholds,
     words,
 )
 
@@ -84,7 +85,8 @@ class HandOff:
 
 def _plan_numbers(plan: UnderstandingPlan) -> set[str]:
     values = [*plan.years, plan.year_from, plan.year_to, plan.min_balls, plan.limit,
-              plan.over_from, plan.over_to, plan.partnership_min_runs]
+              plan.over_from, plan.over_to, plan.partnership_min_runs,
+              *(scope.season_start for scope in plan.scopes)]
     numbers = {str(v) for v in values if v is not None}
     if plan.year_from is not None:
         numbers.add(str(plan.year_from - 1))  # "after 2019" is stored as 2020
@@ -200,6 +202,13 @@ def rules_hand_off(question: str, plan: UnderstandingPlan, response, names, mess
         return HandOff("the database rules did not group the results by innings phase")
     if named_phases == 2:
         return HandOff("the database rules do not handle a selection of two phases")
+    conditions = metric_thresholds(q, plan.role)
+    if conditions:
+        if [threshold for _, threshold in conditions] != plan.thresholds or re.search(r"\bor\b", q):
+            return HandOff("the database rules could not apply all the player conditions")
+        for match, _ in reversed(conditions):
+            q = q[:match.start()] + " " + q[match.end():]
+        question = q
     leftovers = unmatched_words(question, plan, names)
     if leftovers:
         return HandOff(

@@ -3,6 +3,10 @@ from __future__ import annotations
 import inspect
 import logging
 import os
+import queue
+import threading
+import time
+from concurrent.futures import Future, wait
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +36,7 @@ SECRET_KEYS = (
     "CRICATLAS_LOCAL_VOICE",
     "CRICATLAS_HOSTED_VOICE",
 )
-SERVICE_BUNDLE_VERSION = 6
+SERVICE_BUNDLE_VERSION = 7
 PLAYER_EXPLORER_BUNDLE_VERSION = 1
 
 
@@ -75,6 +79,51 @@ def _check_cricket_records(signature: tuple[str, int | None, int | None]) -> Non
 
     check_multiformat_database(Path(signature[0]))
 
+
+
+def _start_background(work):
+    future = Future()
+
+    def run():
+        if future.set_running_or_notify_cancel():
+            try:
+                future.set_result(work())
+            except BaseException as exc:
+                future.set_exception(exc)
+
+    threading.Thread(target=run, daemon=True).start()
+    return future
+
+
+def _download_cricket_records(path: Path) -> Path:
+    from scripts.bootstrap_multiformat import ensure_multiformat_database
+
+    return ensure_multiformat_database(path)
+
+
+@st.cache_resource(show_spinner=False)
+def _records_download(path: str) -> Future:
+    return _start_background(lambda: _download_cricket_records(Path(path)))
+
+
+class CricketRecordsError(RuntimeError):
+    pass
+
+
+def _prepare_cricket_records(path: Path, download: Future | None = None) -> None:
+    from backend.app.services.progress import report
+
+    try:
+        if download is not None:
+            report("Downloading cricket records")
+            download.result()
+        elif not path.is_file():
+            report("Downloading cricket records")
+            _download_cricket_records(path)
+        report("Checking the cricket records")
+        _check_cricket_records(_database_signature(path))
+    except Exception as exc:
+        raise CricketRecordsError("The website could not prepare the cricket records. Please try again.") from exc
 
 def _service_signature() -> tuple:
     return (
@@ -430,54 +479,75 @@ def render_reply(
         st.caption("Options: " + " · ".join(item.label for item in clarification_options))
     if reply.suggestions:
         st.caption("Continue with: " + " · ".join(reply.suggestions[:3]))
+    if is_latest:
+        retry_question = st.session_state.messages[message_index].get("retry_question")
+        if retry_question:
+            st.button(
+                "Retry question", key=f"retry-{message_index}",
+                on_click=st.session_state.update, kwargs={"pending_prompt": retry_question},
+            )
 
 
 SLOW_ANSWER_SECONDS = 15
+ANSWER_TIMEOUT_SECONDS = 90
+ANSWER_JOB_KEY = "atlas_answer_job"
 
 
-def answer_with_progress(produce_reply: Any) -> Any:
-    """Work out the answer in the background while showing each step and the time taken.
+class AnswerJob:
+    def __init__(self, produce_reply):
+        from backend.app.services.progress import reporting
 
-    Before this, a slow answer showed one unchanging spinner for up to two minutes,
-    which looked frozen.
-    """
-    import queue
-    import threading
-    import time
+        self.steps: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self.current = "Reading your question"
+        self.completed_steps: list[str] = []
+        self.started = time.monotonic()
 
-    from backend.app.services.progress import reporting
+        def work():
+            with reporting(self.steps.put):
+                return produce_reply()
 
-    steps: queue.Queue[str] = queue.Queue()
-    outcome: dict[str, Any] = {}
+        self.future = _start_background(work)
 
-    def work() -> None:
-        try:
-            with reporting(steps.put):
-                outcome["reply"] = produce_reply()
-        except BaseException as exc:  # handed back to the page below
-            outcome["error"] = exc
+    def wait(self):
+        with st.status(self.current + "…", expanded=True) as status:
+            for step in self.completed_steps:
+                status.write(f"✓ {step}")
+            timer = st.empty()
+            try:
+                while not self.future.done():
+                    while not self.steps.empty():
+                        step = self.steps.get_nowait()
+                        if step != self.current:
+                            self.completed_steps.append(self.current)
+                            status.write(f"✓ {self.current}")
+                            self.current = step
+                    elapsed = time.monotonic() - self.started
+                    remaining = ANSWER_TIMEOUT_SECONDS - elapsed
+                    if remaining <= 0:
+                        raise TimeoutError("The answer reached the page time limit")
+                    status.update(label=f"{self.current}… ({int(elapsed)}s)")
+                    if elapsed >= SLOW_ANSWER_SECONDS:
+                        timer.caption("The answer is still in progress.")
+                    wait((self.future,), timeout=min(0.5, remaining))
+                reply = self.future.result()
+            except Exception:
+                status.update(label="The answer could not finish", state="error", expanded=False)
+                raise
+            status.update(label=f"Answer ready ({int(time.monotonic() - self.started)}s)", state="complete", expanded=False)
+            return reply
 
-    worker = threading.Thread(target=work, name="cricatlas-answer", daemon=True)
-    started = time.monotonic()
-    worker.start()
-    with st.status("Reading your question…", expanded=True) as status:
-        current = "Reading your question"
-        timer = st.empty()
-        while worker.is_alive():
-            while not steps.empty():
-                step = steps.get()
-                if step != current:
-                    status.write(f"✓ {current}")
-                    current = step
-            elapsed = int(time.monotonic() - started)
-            status.update(label=f"{current}… ({elapsed}s)")
-            if elapsed >= SLOW_ANSWER_SECONDS:
-                timer.caption("Still working. Harder questions can take up to two minutes.")
-            worker.join(0.5)
-        status.update(label=f"Answer ready ({int(time.monotonic() - started)}s)", state="complete", expanded=False)
-    if "error" in outcome:
-        raise outcome["error"]
-    return outcome["reply"]
+
+def _produce_chat_reply(question, history, state, records_path, download):
+    from backend.app.services.chat_service import ChatHistoryTurn, ConversationState
+    from backend.app.services.progress import report
+
+    _prepare_cricket_records(records_path, download)
+    report("Loading the cricket records")
+    chat_service = initialize_services(SERVICE_BUNDLE_VERSION)["chat_service"]
+    turns = [ChatHistoryTurn.model_validate(turn) for turn in history]
+    if "conversation_state" in inspect.signature(chat_service.reply).parameters:
+        return chat_service.reply(question, turns, ConversationState.model_validate(state) if state else None)
+    return chat_service.reply(question, turns)
 
 
 def voice_model_size() -> str:
@@ -651,25 +721,12 @@ def render_page() -> None:
 
     apply_cloud_secrets()
 
-    # The hosted computer starts without large data files. Fetch our prepared
-    # records before either chat or an explorer creates its database services.
-    from scripts.bootstrap_multiformat import ensure_multiformat_database
-
     multiformat_path = _multiformat_database_path()
-    if not multiformat_path.is_file():
-        try:
-            with st.spinner("Downloading cricket records for all formats. This is needed only on the first start…"):
-                ensure_multiformat_database(multiformat_path)
-        except Exception:
-            LOGGER.exception("Could not download the all-format cricket records")
-            st.error("The website could not download the cricket records for all formats. Please reload to try again.")
-            st.stop()
-    try:
-        _check_cricket_records(_database_signature(multiformat_path))
-    except Exception:
-        LOGGER.exception("The all-format cricket records are incomplete")
-        st.error("The website needs the prepared cricket file that includes men's ODI records.")
-        st.stop()
+    download = None
+    if not multiformat_path.is_file() and any(
+        os.getenv(key) for key in ("CRICATLAS_RECORDS_GIT_REPOSITORY", "CRICATLAS_RECORDS_MANIFEST_JSON")
+    ):
+        download = _records_download(str(multiformat_path))
 
     with st.sidebar:
         st.markdown("### CricAtlas")
@@ -685,6 +742,7 @@ def render_page() -> None:
                 st.session_state.messages = []
                 st.session_state.history = []
                 st.session_state.conversation_state = None
+                st.session_state.pop(ANSWER_JOB_KEY, None)
                 st.session_state.pop(VOICE_DRAFT_KEY, None)
                 st.session_state.pop(VOICE_REVIEW_KEY, None)
                 st.rerun()
@@ -697,6 +755,15 @@ def render_page() -> None:
         )
 
     if view in {"Player Explorer", "Compare", "Matchups", "Venue Explorer"}:
+        try:
+            with st.spinner("Preparing the cricket records…"):
+                _prepare_cricket_records(multiformat_path, download)
+        except CricketRecordsError as exc:
+            LOGGER.exception("Could not prepare cricket records for the explorer")
+            if download is not None and download.done():
+                _records_download.clear(str(multiformat_path))
+            st.error(str(exc))
+            return
         from streamlit_format_explorer import ExplorerScope, default_db_path, render_other_format_view, render_scope_selector
 
         multiformat_db = default_db_path(ROOT)
@@ -779,69 +846,80 @@ def render_page() -> None:
             else:
                 st.markdown(message["content"])
 
-    question = read_chat_question()
-    if not question:
-        return
-    if examples_panel is not None:
-        examples_panel.empty()
+    job = st.session_state.get(ANSWER_JOB_KEY)
+    last_message = st.session_state.messages[-1] if st.session_state.messages else None
+    pending_question = last_message["content"] if last_message and last_message["role"] == "user" else None
+    if job is not None and not pending_question:
+        st.session_state.pop(ANSWER_JOB_KEY, None)
+        job = None
 
-    st.session_state.messages.append({"role": "user", "content": question})
-    with st.chat_message("user"):
-        st.markdown(question)
+    new_question = read_chat_question()
+    if pending_question is None:
+        if not new_question:
+            return
+        question = new_question
+        if examples_panel is not None:
+            examples_panel.empty()
+        history = list(st.session_state.history)
+        state = st.session_state.conversation_state
+        job = AnswerJob(lambda: _produce_chat_reply(question, history, state, multiformat_path, download))
+        st.session_state[ANSWER_JOB_KEY] = job
+        st.session_state.messages.append({"role": "user", "content": question})
+        with st.chat_message("user"):
+            st.markdown(question)
+    else:
+        question = pending_question
 
     pending_answer = st.empty()
+    reply = None
+    failure_message = "The previous answer stopped before it finished. Please try again."
     try:
-        with pending_answer.container(), st.chat_message("assistant"):
-            with st.spinner("Loading the cricket records…"):
-                services = initialize_services(SERVICE_BUNDLE_VERSION)
-            from backend.app.services.chat_service import ChatHistoryTurn
-
-            history = [ChatHistoryTurn.model_validate(turn) for turn in st.session_state.history]
-            chat_service = services["chat_service"]
-            if "conversation_state" in inspect.signature(chat_service.reply).parameters:
-                from backend.app.services.chat_service import ConversationState
-
-                state = (
-                    ConversationState.model_validate(st.session_state.conversation_state)
-                    if st.session_state.conversation_state
-                    else None
-                )
-                reply = answer_with_progress(lambda: chat_service.reply(question, history, state))
-            else:
-                reply = answer_with_progress(lambda: chat_service.reply(question, history))
+        if job is not None:
+            with pending_answer.container(), st.chat_message("assistant"):
+                reply = job.wait()
+    except CricketRecordsError as exc:
+        LOGGER.exception("Could not prepare cricket records for this answer")
+        if download is not None and download.done():
+            _records_download.clear(str(multiformat_path))
+        failure_message = str(exc)
+    except TimeoutError:
+        LOGGER.warning("CricAtlas chat reached its time limit")
+        failure_message = "I ran out of time to answer. Please try again."
     except Exception:
-        LOGGER.exception("CricAtlas Streamlit data service failed to initialize")
-        from backend.app.services.chat_service import ChatReply
+        LOGGER.exception("CricAtlas Streamlit chat failed")
+        failure_message = "I couldn't finish this answer. Please try again. Your question has been kept above."
 
-        reply = ChatReply(
-            mode="conversation",
-            message="I couldn't finish this answer. Please try again. Your question has been kept above.",
-        )
-
-    if not reply.message.strip() and reply.query_response is None:
-        from backend.app.services.chat_service import ChatReply
-
+    if reply is not None and not reply.message.strip() and reply.query_response is None:
         LOGGER.error("CricAtlas chat returned an empty reply")
-        reply = ChatReply(
-            mode="conversation",
-            message="I couldn't produce an answer to this question. Please try again or add the format and player name.",
-        )
+        reply = None
+        failure_message = "I couldn't produce an answer to this question. Please try again."
+    completed = reply is not None
+    if reply is None:
+        from backend.app.services.chat_service import ChatReply
+
+        reply = ChatReply(mode="conversation", message=failure_message)
     reply_data = reply.model_dump(mode="json")
-    st.session_state.messages.append(
-        {"role": "assistant", "content": reply.message, "reply": reply_data, "base_reply": reply_data}
-    )
-    st.session_state.history.extend(
-        [
-            {"role": "user", "content": question},
-            {"role": "assistant", "content": reply.message},
-        ]
-    )
-    conversation_state = getattr(reply, "conversation_state", None)
-    st.session_state.conversation_state = (
-        conversation_state.model_dump(mode="json") if conversation_state else None
-    )
+    assistant_message = {"role": "assistant", "content": reply.message, "reply": reply_data, "base_reply": reply_data}
+    if completed:
+        st.session_state.history.extend(
+            [
+                {"role": "user", "content": question},
+                {"role": "assistant", "content": reply.message},
+            ]
+        )
+    else:
+        assistant_message["retry_question"] = question
+    st.session_state.messages.append(assistant_message)
+    st.session_state.pop(ANSWER_JOB_KEY, None)
+    if reply.conversation_state is not None:
+        st.session_state.conversation_state = reply.conversation_state.model_dump(mode="json")
+    elif completed:
+        st.session_state.conversation_state = None
     with pending_answer.container(), st.chat_message("assistant"):
         render_reply(reply_data, len(st.session_state.messages) - 1, stream=True)
+    if pending_question is not None and new_question:
+        st.session_state.pending_prompt = new_question
+        st.rerun()
 
 
 if __name__ == "__main__":

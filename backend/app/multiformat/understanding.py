@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from difflib import SequenceMatcher
+from functools import cached_property
 
-from backend.app.multiformat.plans import ScopePlan, UnderstandingPlan
+from backend.app.multiformat.plans import MetricThreshold, ScopePlan, UnderstandingPlan
 from backend.app.multiformat.service import DeliveryFilter, _rows
 
 # The user's product vocabulary defines franchise/other leagues as all domestic T20.
@@ -52,6 +53,54 @@ SEASON_BREAKDOWN = re.compile(
     r"|\bseasonal\b|\bseason breakdown\b"
 )
 MINIMUM_BALLS = re.compile(r"\b(?:minimum|min\.?|at least)\s*(\d+)\s*(?:legal )?balls")
+ALL_PLAYERS = re.compile(r"\ball (?:the )?(?:players|batters|bowlers|batsmen)\b")
+_THRESHOLD_METRIC = r"(?:(?:batting|bowling)\s+)?(?:strike rate|average|economy|runs(?: conceded)?|wickets)"
+_THRESHOLD_VALUE = r"\d+(?:\.\d+)?"
+_METRIC_THRESHOLD = re.compile(
+    rf"\b(?P<metric>{_THRESHOLD_METRIC})\s+(?:(?:of|is|was)\s+)?"
+    rf"(?P<operator>at least|at most|more than|greater than|less than|minimum(?: of)?|"
+    rf"above|over|below|under|exactly|>=|<=|>|<|=)?\s*(?P<value>{_THRESHOLD_VALUE})(?![\w.])"
+)
+_MINIMUM_METRIC = re.compile(
+    rf"\b(?:minimum(?: of)?|at least)\s+(?P<value>{_THRESHOLD_VALUE})\s+"
+    rf"(?P<metric>runs(?: conceded)?|wickets)\b"
+)
+_METRIC_MINIMUM = re.compile(
+    rf"\bminimum\s+(?P<metric>runs(?: conceded)?|wickets)\s+(?:of\s+)?"
+    rf"(?P<value>{_THRESHOLD_VALUE})(?![\w.])"
+)
+_COMPARISONS = {
+    "at least": ">=", "minimum": ">=", "minimum of": ">=", "at most": "<=",
+    "more than": ">", "greater than": ">", "above": ">", "over": ">",
+    "less than": "<", "below": "<", "under": "<", "exactly": "=",
+}
+
+
+def metric_thresholds(question, role):
+    matches = [
+        (match, match["operator"] or "=") for match in _METRIC_THRESHOLD.finditer(question)
+        # A bare year next to a metric refers to match dates.
+        if match["operator"] or not re.fullmatch(r"(?:19|20)\d{2}", match["value"])
+    ]
+    for pattern in (_MINIMUM_METRIC, _METRIC_MINIMUM):
+        matches.extend((match, ">=") for match in pattern.finditer(question))
+    matches.sort(key=lambda hit: hit[0].start())
+    results = []
+    end = 0
+    for match, operator in matches:
+        if match.start() < end:
+            continue
+        metric = re.sub(r"^(?:batting|bowling)\s+", "", match["metric"]).replace(" ", "_")
+        if metric == "runs" and role == "bowling":
+            metric = "runs_conceded"
+        threshold = MetricThreshold(
+            metric=metric, operator=_COMPARISONS.get(operator, operator), value=float(match["value"]),
+        )
+        results.append((match, threshold))
+        end = match.end()
+    return results
+
+
 PHASE_MENTIONS = {
     "powerplay": r"\bpower[ -]?play\b",
     "middle": r"\bmiddle(?:[ -]overs?|(?=\s*(?:[,/]|and\b|or\b)))",
@@ -85,34 +134,15 @@ class NameIndex:
             self.aliases = _rows(
                 conn, "SELECT name, player_id FROM analytics.player_names"
             )
-            self.work = {
-                r["id"]: r
-                for r in _rows(
-                    conn,
-                    """
-                SELECT id, sum(bat) AS bat, sum(bowl) AS bowl FROM (
-                SELECT batter_id AS id, count(*) AS bat, 0 AS bowl FROM analytics.deliveries GROUP BY 1
-                UNION ALL SELECT bowler_id, 0, count(*) FROM analytics.deliveries GROUP BY 1) GROUP BY id
-            """,
-                )
-            }
-            columns = {
-                r[0] for r in conn.execute("DESCRIBE analytics.deliveries").fetchall()
-            }
-            self.teams = (
-                [
-                    r[0]
-                    for r in conn.execute(
-                        "SELECT DISTINCT batting_team FROM analytics.deliveries WHERE batting_team IS NOT NULL"
-                    ).fetchall()
-                ]
-                if "batting_team" in columns
-                else []
-            )
             self.competitions = _rows(
                 conn,
-                "SELECT DISTINCT competition,format,gender FROM analytics.coverage WHERE competition IS NOT NULL AND format NOT IN ('ODI','Test','T20I') ORDER BY competition, format, gender",
+                "SELECT DISTINCT competition,format,gender FROM analytics.coverage WHERE competition IS NOT NULL ORDER BY competition, format, gender",
             )
+        self.competition_patterns = [
+            (re.compile(r"(?<!\w)" + re.escape(row["competition"].lower().replace("’", "'")) + r"(?!\w)"), row)
+            for row in self.competitions
+            if row["competition"].casefold() != row["format"].casefold()
+        ]
         self.by_alias = {}
         self.surnames = {}
         compound_surnames = defaultdict(set)
@@ -147,6 +177,51 @@ class NameIndex:
                 self.by_alias.setdefault((key[-1],), set()).add(pid)
                 if len(key) > 1:
                     self.surnames.setdefault(key[-1], set()).add(pid)
+
+    @cached_property
+    def work(self):
+        with self.service._connect() as conn:
+            return {
+                r["id"]: r
+                for r in _rows(
+                    conn,
+                    """
+                SELECT id, sum(bat) AS bat, sum(bowl) AS bowl FROM (
+                SELECT batter_id AS id, count(*) AS bat, 0 AS bowl FROM analytics.deliveries GROUP BY 1
+                UNION ALL SELECT bowler_id, 0, count(*) FROM analytics.deliveries GROUP BY 1) GROUP BY id
+            """,
+                )
+            }
+
+    @cached_property
+    def teams(self):
+        with self.service._connect() as conn:
+            columns = {
+                r[0] for r in conn.execute("DESCRIBE analytics.deliveries").fetchall()
+            }
+            return (
+                [
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT DISTINCT batting_team FROM analytics.deliveries WHERE batting_team IS NOT NULL"
+                    ).fetchall()
+                ]
+                if "batting_team" in columns
+                else []
+            )
+
+    def competition_mentions(self, question):
+        text = question.lower().replace("’", "'")
+        matches = []
+        for pattern, row in self.competition_patterns:
+            match = pattern.search(text)
+            if match:
+                matches.append((match, row))
+        return [
+            (match, row) for match, row in matches
+            if not any(other.start() <= match.start() and match.end() <= other.end()
+                       and other.span() != match.span() for other, _ in matches)
+        ]
 
     def spot(self, question):
         tokens = words(question)
@@ -391,6 +466,15 @@ class DeterministicPlanner:
             return "batter"
         return "all-rounder"
 
+    def names_competition(self, question):
+        return bool(self.names.competition_mentions(question))
+
+    def without_competition_names(self, question):
+        text = list(question)
+        for match, _ in self.names.competition_mentions(question):
+            text[match.start():match.end()] = " " * len(match[0])
+        return "".join(text)
+
     def read(self, question):
         q = question.lower().replace("’", "'")
         p = UnderstandingPlan()
@@ -419,22 +503,19 @@ class DeterministicPlanner:
                     p.scopes.append(
                         ScopePlan(label=label, competition=competition, gender=gender)
                     )
-            if not p.scopes:
-                for row in self.names.competitions:
-                    if re.search(
-                        r"(?<!\w)" + re.escape(row["competition"].lower()) + r"(?!\w)",
-                        q,
-                    ):
-                        p.scopes.append(
-                            ScopePlan(
-                                label=row["competition"],
-                                competition=row["competition"],
-                                gender=row["gender"],
-                            )
-                        )
+            for _, row in self.names.competition_mentions(q):
+                if not any(scope.competition and re.fullmatch(
+                    re.escape(scope.competition.lower()).replace("%", ".*"), row["competition"].lower()
+                ) for scope in p.scopes if scope.format is None or scope.format == row["format"]):
+                    if not gender_stated or row["gender"] == gender:
+                        p.scopes.append(ScopePlan(
+                            label=row["competition"], competition=row["competition"],
+                            format=row["format"], gender=row["gender"],
+                        ))
             # Every format the question names is kept ("T20Is and the IPL"), so one
             # is never silently dropped. "a hundred" (a century) is not The Hundred
             # once another scope is named.
+            format_question = self.without_competition_names(q)
             listed = bool(p.scopes) and not re.search(r"compare|across|versus|\bvs\b", q)
             for pattern, label, fmt in [
                 (
@@ -449,12 +530,12 @@ class DeterministicPlanner:
             ]:
                 if fmt == "The Hundred" and listed and not re.search(r"\bthe hundred\b", q):
                     continue
-                if re.search(pattern, q):
+                if re.search(pattern, q if fmt == "The Hundred" else format_question):
                     p.scopes.append(
                         ScopePlan(label=label, format=fmt, gender=gender)
                     )
-            if re.search(r"\bt20s?\b|twenty20", q) and (
-                not p.scopes or any(s.format == "ODI" for s in p.scopes) or BARE_T20.search(q)
+            if re.search(r"\bt20s?\b|twenty20", format_question) and (
+                not p.scopes or any(s.format == "ODI" for s in p.scopes) or BARE_T20.search(format_question)
             ):
                 p.scopes.append(
                     ScopePlan(
@@ -476,6 +557,7 @@ class DeterministicPlanner:
         if (
             len(p.scopes) == 1
             and p.scopes[0].format == "ODI"
+            and not p.scopes[0].competition
             and p.scopes[0].gender != "female"
             and not coverage
         ):
@@ -486,7 +568,8 @@ class DeterministicPlanner:
                 if scope.competition is None and not scope.competitions:
                     scope.gender = None
         name_question = re.sub(
-            r"\bat\s+(?!least\b).+?(?=\s+in\b|\s+since\b|$)", " ", question, flags=re.I
+            r"\bat\s+(?!least\b|most\b).+?(?=\s+in\b|\s+since\b|$)",
+            " ", self.without_competition_names(question), flags=re.I
         )
         p.players = [h[2] for h in self.names.spot(name_question)]
         if p.players and not gender_stated:
@@ -598,7 +681,26 @@ class DeterministicPlanner:
                 p.metrics = ["runs", "balls", "strike_rate", "wickets"]
             elif p.intent == "ranking":
                 p.metrics = ["wickets" if p.role == "bowling" else "runs"]
+        explicit_thresholds = metric_thresholds(q, p.role)
+        if explicit_thresholds and not p.players and p.intent in {"stats", "ranking"}:
+            p.intent = "ranking"
+            p.thresholds = [threshold for _, threshold in explicit_thresholds]
+            p.all_players = bool(ALL_PLAYERS.search(q))
         years = [int(y) for y in re.findall(r"\b(?:19|20)\d{2}\b", q)]
+        # A year next to a named tournament identifies its edition. A year
+        # after "in" or a range introduced by "between" refers to match dates.
+        if len(set(years)) == 1 and len(p.scopes) == 1 and p.scopes[0].competition:
+            scope = p.scopes[0]
+            names = [scope.label]
+            if "%" not in scope.competition:
+                names.append(scope.competition)
+            for match, row in self.names.competition_mentions(q):
+                if re.fullmatch(re.escape(scope.competition.lower()).replace("%", ".*"), row["competition"].lower()):
+                    names.append(match[0])
+            name = "(?:" + "|".join(re.escape(name.lower().replace("’", "'")) for name in names) + ")"
+            if re.search(rf"(?<!\w)(?:{name}\s+(?:season\s+)?{years[0]}|{years[0]}\s+{name})(?!\w)", q):
+                scope.season_start = years[0]
+                years = []
         if years:
             if re.search(r"since|from|after", q) and len(years) == 1:
                 p.year_from = years[0] + int(bool(re.search(r"after", q)))
@@ -684,12 +786,12 @@ class DeterministicPlanner:
             p.bowler_arm = "left"
         if re.search(r"right.arm", q) and not p.bowler_styles:
             p.bowler_arm = "right"
-        for team in sorted(self.names.teams, key=len, reverse=True):
-            if re.search(
-                r"\b(?:against|vs|versus|v)\s+" + re.escape(team.lower()) + r"\b", q
-            ):
-                p.opponent = team
-                break
+        opponent_cue = r"\b(?:against|vs|versus|v)\s+"
+        if re.search(opponent_cue, q):
+            for team in sorted(self.names.teams, key=len, reverse=True):
+                if re.search(opponent_cue + re.escape(team.lower()) + r"\b", q):
+                    p.opponent = team
+                    break
         for dim, pattern in [
             ("line", r"\bline\b|outside off|off stump|down leg|on the stumps"),
             ("length", r"length|yorker|short|bouncer|full toss|\bfull\b"),
@@ -732,6 +834,8 @@ class DeterministicPlanner:
         if re.search(r"on the stumps", q):
             p.lines = ["ON_THE_STUMPS"]
         venue_q = re.sub(NOT_A_VENUE, " ", q)
+        for match, _ in reversed(metric_thresholds(venue_q, p.role)):
+            venue_q = venue_q[:match.start()] + " " + venue_q[match.end():]
         if re.search(r"\bvenue\b|\bground\b|\bat\b", venue_q):
             # Read the venue vocabulary, without interpreting it in validation.
             with self.service._connect() as c:
@@ -846,6 +950,7 @@ def delivery_filter(plan, scope):
         excluded_competitions=tuple(scope.excluded_competitions),
         gender=scope.gender,
         years=tuple(plan.years),
+        season_start=scope.season_start,
         year_from=plan.year_from,
         year_to=plan.year_to,
         phase=plan.phase,

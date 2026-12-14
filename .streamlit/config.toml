@@ -9,6 +9,7 @@ font = "sans serif"
 [server]
 headless = true
 maxUploadSize = 10
+disconnectedSessionTTL = 600
 
 [browser]
 gatherUsageStats = false

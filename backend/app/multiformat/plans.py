@@ -14,6 +14,14 @@ class ScopePlan(BaseModel):
     competitions: list[str] = Field(default_factory=list)
     excluded_competitions: list[str] = Field(default_factory=list)
     gender: Literal["male", "female"] | None = None
+    season_start: int | None = None
+
+
+class MetricThreshold(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    metric: Literal["runs", "runs_conceded", "wickets", "strike_rate", "average", "economy"]
+    operator: Literal[">", ">=", "=", "<", "<="]
+    value: float
 
 
 class UnderstandingPlan(BaseModel):
@@ -24,6 +32,8 @@ class UnderstandingPlan(BaseModel):
     players: list[str] = Field(default_factory=list)
     role: Literal["batting", "bowling"] = "batting"
     metrics: list[str] = Field(default_factory=list)
+    thresholds: list[MetricThreshold] = Field(default_factory=list)
+    all_players: bool = False
     scopes: list[ScopePlan] = Field(default_factory=list)
     years: list[int] = Field(default_factory=list)
     year_from: int | None = None

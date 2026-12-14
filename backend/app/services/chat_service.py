@@ -193,7 +193,8 @@ class ChatService:
             or not _STATS_QUESTION.search(message)
         ):
             return None
-        bare = BARE_T20.search(message)
+        mask = getattr(getattr(self.multiformat, "planner", None), "without_competition_names", None)
+        bare = BARE_T20.search(mask(message) if mask else message)
         if bare is None or bare.group(0).lower().startswith("all"):
             return None
         choices = (("T20Is only", "T20Is"), ("All T20 cricket", "all T20 cricket"))
@@ -214,11 +215,15 @@ class ChatService:
                 "\u201cT20Is and IPL\u201d)."
             ),
             clarification_options=[
-                ClarificationOption(label=label, message=BARE_T20.sub(phrase, message.strip(), count=1))
+                ClarificationOption(label=label, message=(message[:bare.start()] + phrase + message[bare.end():]).strip())
                 for label, phrase in choices
             ],
             conversation_state=state,
         )
+
+    def _names_scope(self, message: str) -> bool:
+        names_competition = getattr(getattr(self.multiformat, "planner", None), "names_competition", None)
+        return names_format(message) or bool(names_competition and names_competition(message))
 
     def _ask_for_format(
         self,
@@ -230,10 +235,10 @@ class ChatService:
             not self.ask_for_format
             or getattr(self.multiformat, "service", None) is None  # only ODI records are available
             or (conversation_state is not None and conversation_state.pending_clarification is not None)
-            or names_format(message)
+            or self._names_scope(message)
             or (
                 not _WOMENS_SCOPE_CUE.search(message)
-                and any(turn.role == "user" and names_format(turn.content) for turn in history)
+                and any(turn.role == "user" and self._names_scope(turn.content) for turn in history)
             )
             or not _STATS_QUESTION.search(message)
             or self._looks_like_coaching_prompt(message)

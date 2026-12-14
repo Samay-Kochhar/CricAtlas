@@ -26,6 +26,11 @@ How to work
 - Every number you write (in showing, answer, definitions, limitations) must appear in one of your
   query results; unmatched numbers are reported in the evidence for review. Tables are copied from your
   query results by number: pick the query and the columns to show. Round rates in SQL (round(x, 2)).
+- A named competition defines its format. Apply its competition and edition or date filters
+  before calculating any totals or player conditions. Check match coverage for the requested
+  edition. If those matches are absent, explain the gap. Do not substitute other seasons,
+  other competitions or career totals. A tournament followed by its edition year uses the
+  season that starts in that year. An explicit calendar year uses match dates.
 - Finish with submit_answer:
   * outcome=answered: showing = one interpretation line starting "Showing: " that states the
     players/teams, format and competition, gender, dates, conditions, metric and grouping you used;
