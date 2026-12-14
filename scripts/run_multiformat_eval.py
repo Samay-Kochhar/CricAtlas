@@ -21,6 +21,7 @@ import yaml
 
 from backend.app.multiformat.chat import MultiFormatChat, detect_scope
 from backend.app.multiformat.service import MultiFormatService
+from scripts.run_manifest import build_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 QUESTIONS = ROOT / "tests" / "evals" / "multiformat_questions_100.yaml"
@@ -81,6 +82,7 @@ def run(
     folder = OUT / label
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "answers.json").write_text(json.dumps(records, indent=2, default=str))
+    (folder / "manifest.json").write_text(json.dumps(build_manifest(), indent=2))
     md = [f"# Multi-format question run `{label}`", ""]
     for r in records:
         md += [

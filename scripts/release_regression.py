@@ -48,6 +48,7 @@ import yaml
 from backend.app.services.gemini_client import GeminiStructuredResult
 from scripts.odi_correctness_gate import load_benchmark
 from scripts.replay_planner_capture import captured_responses, replay_case
+from scripts.run_manifest import build_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 REGRESSION_DIR = ROOT / "tests" / "evals" / "regression"
@@ -411,6 +412,7 @@ def check(*, variants: bool, corpus_names: set[str] | None, report_path: Path | 
         "revision": subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True
         ).stdout.strip(),
+        "manifest": build_manifest(),
         "corpora": {},
         "variants": {},
     }

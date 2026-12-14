@@ -24,6 +24,7 @@ if root_str not in sys.path:
 from backend.app.bootstrap import get_services
 from backend.app.cricket_analytics.trace import QueryTrace
 from backend.app.main import app
+from scripts.run_manifest import build_manifest
 from scripts.accuracy_release import (
     AccuracyArtifactStore,
     classify_first_failing_stage,
@@ -613,6 +614,7 @@ def main() -> int:
             )
         except RuntimeError as error:
             parser.exit(2, f"error: {error}\n")
+        report["manifest"] = build_manifest()
         if args.summary:
             args.summary.parent.mkdir(parents=True, exist_ok=True)
             args.summary.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
