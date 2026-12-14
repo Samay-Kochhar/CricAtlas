@@ -121,7 +121,7 @@ def get_services():
                     offline=investigation_offline,
                 ),
                 ReadOnlyDatabase(multiformat_service.db_path),
-                build_knowledge_pack(multiformat_service.db_path),
+                lambda: build_knowledge_pack(multiformat_service.db_path),
                 backlog=multiformat_chat.backlog,
             )
     chat_service = ChatService(

@@ -73,6 +73,7 @@ class DeliveryFilter:
     opponent: str | None = None
     role: str = "batting"
     batter_hand: str | None = None
+    season_start: int | None = None
 
     def sql(self) -> tuple[str, list[Any]]:
         clauses, params = [], []
@@ -92,6 +93,9 @@ class DeliveryFilter:
         if self.formats:
             clauses.append("d.format IN (" + ", ".join("?" for _ in self.formats) + ")")
             params.extend(self.formats)
+        if self.season_start is not None:
+            clauses.append("coalesce(try_cast(regexp_extract(d.season, '^([0-9]{4})', 1) AS INTEGER), d.year) = ?")
+            params.append(self.season_start)
         if self.year_from is not None:
             clauses.append("d.year >= ?")
             params.append(self.year_from)

@@ -90,6 +90,8 @@ jobs:
           tests/streamlit/test_issue_56_venue_leaderboard.py
           tests/streamlit/test_matchup_explorer.py
           tests/streamlit/test_player_explorer.py
+          tests/streamlit/test_runtime_refresh_and_errors.py
+          tests/streamlit/test_streamlit_answer_presentation.py
           tests/streamlit/test_venue_ranking_controls.py
           tests/streamlit/test_voice_draft.py
       - name: Compile Python entry points

@@ -1,6 +1,8 @@
 """Execute a validated reading. All result values are calculated by DuckDB."""
 
 from dataclasses import replace
+from fractions import Fraction
+from operator import eq, ge, gt, le, lt
 
 from backend.app.multiformat.categories import T20_COMPETITIONS_COLUMN, label_t20_formats
 from backend.app.multiformat.service import (
@@ -58,6 +60,29 @@ def coverage(service, flt, by_year=False):
     return label_t20_formats(rows)
 
 
+
+_OPERATORS = {">": gt, ">=": ge, "=": eq, "<": lt, "<=": le}
+
+
+def matches_threshold(row, role, threshold):
+    metric = threshold.metric
+    if metric in {"strike_rate", "average", "economy"}:
+        if role == "batting":
+            numerator = row["runs"] * (100 if metric == "strike_rate" else 1)
+            denominator = row["balls"] if metric == "strike_rate" else row["dismissals"]
+        else:
+            numerator, denominator = {
+                "strike_rate": (row["balls"], row["wickets"]),
+                "average": (row["runs_conceded"], row["wickets"]),
+                "economy": (6 * row["runs_conceded"], row["balls"]),
+            }[metric]
+        if not denominator:
+            return False
+        value = Fraction(numerator, denominator)
+    else:
+        value = row[metric]
+    return _OPERATORS[threshold.operator](value, Fraction(str(threshold.value)))
+
 def aggregate(
     service,
     flt,
@@ -71,6 +96,7 @@ def aggregate(
     descending=None,
     combine_formats=False,
     periods=(),
+    thresholds=(),
 ):
     where, params = flt.sql()
     # Career and scope totals include own non-striker dismissals. Per-ball
@@ -142,6 +168,7 @@ def aggregate(
     if ranking:
         rows = [
             r for r in rows if r["balls"] >= min_balls and r.get(metric) is not None
+            and all(matches_threshold(r, role, threshold) for threshold in thresholds)
         ]
         desc = (
             descending
@@ -155,7 +182,7 @@ def aggregate(
                 period_key(r), -r[metric] if desc else r[metric], r["name"], r["player_id"]
             )
         )
-        if not periods:
+        if limit is None or not periods:
             return rows[:limit]
         counts = {}
         ranked = []

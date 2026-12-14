@@ -26,9 +26,10 @@ import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from functools import cached_property
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 import duckdb
 
@@ -490,7 +491,7 @@ class Investigator:
         self,
         model: ToolModel,
         database: ReadOnlyDatabase,
-        knowledge: str,
+        knowledge: str | Callable[[], str],
         *,
         max_queries: int = 10,
         max_turns: int = 14,
@@ -500,12 +501,16 @@ class Investigator:
     ) -> None:
         self.model = model
         self.database = database
-        self.knowledge = knowledge
+        self._knowledge = knowledge
         self.max_queries = max_queries
         self.max_turns = max_turns
         self.max_seconds = max_seconds
         self.thinking_level = thinking_level
         self.backlog = backlog
+
+    @cached_property
+    def knowledge(self) -> str:
+        return self._knowledge() if callable(self._knowledge) else self._knowledge
 
     def _payload(self, contents: list[dict[str, Any]]) -> dict[str, Any]:
         config: dict[str, Any] = {"temperature": 1.0, "maxOutputTokens": 16384}

@@ -91,6 +91,7 @@ def answer_plan(chat, question, plan):
         errors += [
             f"{plan.role} metric {m}" for m in plan.metrics if m not in supported
         ]
+    missing_periods = {}
     with service._connect() as c:
         columns = {r[0] for r in c.execute("DESCRIBE analytics.deliveries").fetchall()}
         valid_formats = {
@@ -99,7 +100,9 @@ def answer_plan(chat, question, plan):
                 "SELECT DISTINCT format FROM analytics.deliveries"
             ).fetchall()
         }
-        for scope in scopes:
+        for index, scope in enumerate(scopes):
+            if scope.season_start is not None and "season" not in columns:
+                filters[index] = replace(filters[index], years=(scope.season_start,), season_start=None)
             requested = (
                 [scope.competition] if scope.competition else []
             ) + scope.competitions
@@ -109,6 +112,14 @@ def answer_plan(chat, question, plan):
                     [competition],
                 ).fetchone()[0]:
                     errors.append("unresolved competition " + competition)
+            if requested and (scope.season_start is not None or plan.years or plan.year_from or plan.year_to):
+                period = UnderstandingPlan(years=plan.years, year_from=plan.year_from, year_to=plan.year_to)
+                period_filter = delivery_filter(period, scope)
+                if scope.season_start is not None and "season" not in columns:
+                    period_filter = replace(period_filter, years=(scope.season_start,), season_start=None)
+                where, params = period_filter.sql()
+                if not c.execute(f"SELECT 1 FROM analytics.deliveries d WHERE {where} LIMIT 1", params).fetchone():
+                    missing_periods[index] = f"The database has no match records for {scope.label} in the requested period."
             if has_phase:
                 where, params = delivery_filter(UnderstandingPlan(), scope).sql()
                 scoped_formats = {
@@ -170,10 +181,15 @@ def answer_plan(chat, question, plan):
         for d in annotations
     )
     if plan.intent == "ranking" and (
-        len(plan.metrics) > 1
+        (len(plan.metrics) > 1 and not plan.thresholds)
         or (annotations and not own_categories and not filtered_dimensions)
     ):
         errors.append("ranking across multiple metrics or line/length groups")
+    if plan.thresholds and (
+        plan.intent != "ranking" or players or annotations
+        or any(threshold.metric not in supported for threshold in plan.thresholds)
+    ):
+        errors.append("the requested player conditions")
     if plan.intent in {"partnership", "venue", "matchup"} and (annotations or plan.bowler_styles):
         errors.append("line/length or bowling-type breakdown for " + plan.intent)
     if (periods and plan.intent in {"partnership", "venue", "matchup"}) or (
@@ -194,6 +210,7 @@ def answer_plan(chat, question, plan):
         for s in scopes
     )
     details = [", ".join(p["name"] for p in players), plan.role, label]
+    details.extend(f"{scope.season_start} season" for scope in scopes if scope.season_start is not None)
     if plan.years:
         details.append(", ".join(map(str, plan.years)))
     if plan.year_from or plan.year_to:
@@ -272,13 +289,22 @@ def answer_plan(chat, question, plan):
             )
     if changes:
         notes.append(EvidenceNote(title="Resolved names", detail="; ".join(changes)))
-    if errors:
+    if missing_periods:
+        notes.extend(EvidenceNote(title="Missing competition records", detail=message)
+                     for message in missing_periods.values())
+    if len(missing_periods) == len(scopes):
+        summary = " ".join(missing_periods.values())
+        errors.clear()
+    elif errors:
         summary = (
             "I can't answer the " + "; ".join(dict.fromkeys(errors)) + " part yet."
         )
     else:
         summary = ""
-        for scope, flt in zip(scopes, filters):
+        for index, (scope, flt) in enumerate(zip(scopes, filters)):
+            if index in missing_periods:
+                summary += " " + missing_periods[index]
+                continue
             if plan.intent == "coverage":
                 rows = execution.coverage(service, flt, by_year="year" in periods)
                 t = table("Coverage by " + period_label if periods else "Coverage by competition and year", rows)
@@ -346,9 +372,10 @@ def answer_plan(chat, question, plan):
                     flt,
                     plan.role,
                     ranking=True,
-                    min_balls=plan.min_balls,
+                    min_balls=minimum if plan.thresholds else plan.min_balls,
                     metric=plan.metrics[0],
-                    limit=plan.limit,
+                    limit=None if plan.all_players else plan.limit,
+                    thresholds=plan.thresholds,
                     descending=plan.descending,
                     periods=periods,
                 )
@@ -363,13 +390,17 @@ def answer_plan(chat, question, plan):
                 if t:
                     tables.append(t)
                 else:
-                    summary = f"No {plan.role} rankings meet this sample."
-                notes.append(
-                    EvidenceNote(
-                        title="Minimum sample",
-                        detail=f"Minimum {plan.min_balls} balls; ranked by {plan.metrics[0]}.",
+                    summary += " No players meet the requested conditions." if plan.thresholds else (
+                        f" No {plan.role} rankings meet this sample."
                     )
-                )
+                if plan.thresholds:
+                    conditions = ", ".join(
+                        f"{t.metric.replace('_', ' ')} {t.operator} {t.value:g}" for t in plan.thresholds
+                    )
+                    notes.append(EvidenceNote(title="Player conditions", detail=conditions))
+                if minimum or not plan.thresholds:
+                    balls = minimum if plan.thresholds else plan.min_balls
+                    notes.append(EvidenceNote(title="Minimum sample", detail=f"Minimum {balls} balls."))
                 for dim in annotations:
                     cov = execution.coverage(
                         service, replace(flt, lengths=(), lines=())

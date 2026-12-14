@@ -158,3 +158,47 @@ def test_two_players_across_formats_each_get_a_combined_total() -> None:
     titles = [t.title for t in answer.query_response.tables]
     assert sum("combined total" in t for t in titles) == 2, titles
     assert "RG Sharma combined across IPL, T20Is" in answer.message
+
+
+def test_named_domestic_competition_and_year_do_not_need_a_format(chat):
+    import duckdb
+
+    from backend.app.services.chat_service import ChatService
+
+    competition = "Syed Mushtaq Ali Trophy"
+    with duckdb.connect(str(chat.service.db_path)) as conn:
+        conn.execute("UPDATE analytics.coverage SET competition = ? WHERE format = 'T20 domestic'", [competition])
+        conn.execute("UPDATE analytics.deliveries SET competition = ? WHERE format = 'T20 domestic'", [competition])
+        conn.execute("ALTER TABLE analytics.deliveries ADD COLUMN season VARCHAR")
+        conn.execute("UPDATE analytics.deliveries SET season = '2020/21', year = 2021 WHERE match_id = 'm2'")
+        conn.execute("UPDATE analytics.deliveries SET season = '2018/19' WHERE match_id = 'm1'")
+    chat = MultiFormatChat(chat.service)
+    service = ChatService(None, None, None, multiformat=chat, ask_for_format=True)
+    reply = service.reply(
+        "Give me all the players in the Syed Mushtaq Ali Trophy 2025 who had a strike rate of more than 150, "
+        "a batting average of 25, and minimum runs of 150",
+        [],
+    )
+    assert reply.mode != "clarification"
+    assert "no match records" in reply.message.lower()
+    assert not reply.query_response.tables
+
+    reply = service.reply(
+        "Give me all the players in the Syed Mushtaq Ali Trophy 2020 who had a strike rate of more than 250, "
+        "a batting average of 3, and minimum runs of 5",
+        [],
+    )
+    assert len(reply.query_response.tables) == 1
+    table = reply.query_response.tables[0]
+    assert len(table.rows) == 1
+    assert table.rows[0][table.columns.index("name")] == "A Batter"
+    assert table.rows[0][table.columns.index("runs")] == 6
+    assert "runs >= 5" in reply.message
+
+    strict_boundary = service.reply(
+        "Give me all the players in the Syed Mushtaq Ali Trophy 2020 who had a strike rate of more than 300, "
+        "a batting average of 3, and minimum runs of 5",
+        [],
+    )
+    assert not strict_boundary.query_response.tables
+    assert "no players meet" in strict_boundary.message.lower()

@@ -208,6 +208,10 @@ class MultiFormatChat:
         result = self._rules_answer(message)
         if result is None:
             return None
+        if not result.query_response.tables and result.query_response.status.value == "insufficient_evidence" and any(
+            note.title == "Missing competition records" for note in result.query_response.evidence_notes
+        ):
+            return _with_path(result, "rules")
         hand_off = rules_hand_off(
             message, UnderstandingPlan.model_validate(result.plan), result.query_response, self.planner.names,
             result.message,
