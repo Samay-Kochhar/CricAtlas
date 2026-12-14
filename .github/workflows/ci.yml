@@ -37,6 +37,7 @@ jobs:
           tests/backend/test_comparison_insights.py
           tests/backend/test_explorer_modes.py
           tests/backend/test_grounded_context.py
+          tests/backend/test_mcp_server.py
           tests/backend/test_intent_question_suite.py
           tests/backend/test_metric_catalog.py
           tests/backend/test_metric_registry_phase1.py
