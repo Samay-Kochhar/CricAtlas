@@ -22,6 +22,7 @@ if root_str not in sys.path:
 
 from backend.app.bootstrap import get_services
 from backend.app.domain.evidence_models import QueryResponse
+from scripts.run_manifest import build_manifest
 from scripts.score_dl4nlp_predictions import answer_matches, plan_matches
 
 
@@ -262,6 +263,7 @@ def main() -> int:
                 time.sleep(args.delay)
 
     report = score_predictions(gold, completed)
+    report["manifest"] = build_manifest()
     summary_path = args.summary or args.output.with_suffix(".summary.json")
     summary_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps({key: value for key, value in report.items() if key != "failures"}, indent=2))

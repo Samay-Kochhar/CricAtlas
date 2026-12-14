@@ -72,6 +72,7 @@ jobs:
           tests/evals/test_issue34_stability_pack.py
           tests/evals/test_release_regression.py
           tests/evals/test_run_cricatlas_benchmark.py
+          tests/evals/test_run_manifest.py
           tests/evals/test_score_external_benchmark_review.py
           tests/ingestion/test_bootstrap_data.py
           tests/ingestion/test_bootstrap_multiformat.py
