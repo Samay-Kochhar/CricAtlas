@@ -70,3 +70,32 @@ file is missing, explicit non-ODI questions get a direct data-availability reply
 instead of an ODI model request. The AI client makes one attempt per turn,
 with a 45-second request timeout and a 120-second investigation budget checked
 between turns/tools; it does not spend extra time retrying rate limits.
+
+## Alternatives considered (provisional, recorded 2026-12-14)
+
+No agent framework was compared when this decision was made. This section
+records the comparison made afterwards; it may be removed or replaced once the
+question is decided.
+
+**LangGraph / LangChain agents (not used).** The agent loop in
+`investigation.py` (`investigate()`) is about 94 lines: one model, two tools
+(`run_sql`, `submit_answer`), a query limit, a turn limit and a time budget.
+The rest of the file (SQL guardrails, read-only connection, number checks,
+cached Gemini client, rendering) would stay the same under any framework.
+
+- *Code size:* a graph version would be about the same length and would add
+  `langgraph` and usually `langchain-core` and `langchain-google-genai`.
+- *Guardrails:* the limits and the final `_accept` check are plain conditions
+  in one function and are tested with a fake client. A graph spreads them
+  across nodes and edges.
+- *Cache and offline replay:* the cache key is a hash of our exact Gemini
+  request. A framework's model wrapper builds a different request, so every
+  saved response would stop matching and the evaluation questions would have
+  to be paid for again.
+- *Tracing:* LangGraph with LangSmith gives tracing without extra code; the
+  same can be added to this loop with a tracing decorator (for example
+  Langfuse).
+- *Cost:* the model calls are the same; a wrapper may add hidden retries.
+
+Revisit when the investigation must pause for the user and resume from where
+it stopped, or when several agents or branching steps are needed.
