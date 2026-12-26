@@ -53,7 +53,6 @@ SEASON_BREAKDOWN = re.compile(
     r"|\bseasonal\b|\bseason breakdown\b"
 )
 MINIMUM_BALLS = re.compile(r"\b(?:minimum|min\.?|at least)\s*(\d+)\s*(?:legal )?balls")
-ALL_PLAYERS = re.compile(r"\ball (?:the )?(?:players|batters|bowlers|batsmen)\b")
 _THRESHOLD_METRIC = r"(?:(?:batting|bowling)\s+)?(?:strike rate|average|economy|runs(?: conceded)?|wickets)"
 _THRESHOLD_VALUE = r"\d+(?:\.\d+)?"
 _METRIC_THRESHOLD = re.compile(
@@ -62,11 +61,11 @@ _METRIC_THRESHOLD = re.compile(
     rf"above|over|below|under|exactly|>=|<=|>|<|=)?\s*(?P<value>{_THRESHOLD_VALUE})(?![\w.])"
 )
 _MINIMUM_METRIC = re.compile(
-    rf"\b(?:minimum(?: of)?|at least)\s+(?P<value>{_THRESHOLD_VALUE})\s+"
+    rf"\b(?:minimum(?: of)?|min|at least)\s+(?P<value>{_THRESHOLD_VALUE})\s+"
     rf"(?P<metric>runs(?: conceded)?|wickets)\b"
 )
 _METRIC_MINIMUM = re.compile(
-    rf"\bminimum\s+(?P<metric>runs(?: conceded)?|wickets)\s+(?:of\s+)?"
+    rf"\b(?:minimum|min)\s+(?P<metric>runs(?: conceded)?|wickets)\s+(?:of\s+)?"
     rf"(?P<value>{_THRESHOLD_VALUE})(?![\w.])"
 )
 _COMPARISONS = {
@@ -78,7 +77,9 @@ _COMPARISONS = {
 
 def metric_thresholds(question, role):
     matches = [
-        (match, match["operator"] or "=") for match in _METRIC_THRESHOLD.finditer(question)
+        # A bare value such as "an average of 25" is a floor, never an exact rate.
+        (match, match["operator"] or ("<=" if "economy" in match["metric"] else ">="))
+        for match in _METRIC_THRESHOLD.finditer(question)
         # A bare year next to a metric refers to match dates.
         if match["operator"] or not re.fullmatch(r"(?:19|20)\d{2}", match["value"])
     ]
@@ -685,7 +686,8 @@ class DeterministicPlanner:
         if explicit_thresholds and not p.players and p.intent in {"stats", "ranking"}:
             p.intent = "ranking"
             p.thresholds = [threshold for _, threshold in explicit_thresholds]
-            p.all_players = bool(ALL_PLAYERS.search(q))
+            # Filters ask for every player who passes them; only "top N" caps the list.
+            p.all_players = not re.search(r"\btop\s+\d+", q)
         years = [int(y) for y in re.findall(r"\b(?:19|20)\d{2}\b", q)]
         for scope in p.scopes:
             if scope.competition == "Syed Mushtaq Ali Trophy":
