@@ -12,7 +12,7 @@ from backend.app.domain.evidence_models import (
     QueryResponse,
     TableBlock,
 )
-from backend.app.multiformat import execution
+from backend.app.multiformat import execution, scorecard_rankings
 from backend.app.multiformat.plans import ScopePlan, UnderstandingPlan
 from backend.app.multiformat.service import PHASE_FORMATS
 from backend.app.multiformat.understanding import MINIMUM_BALLS, delivery_filter
@@ -92,6 +92,7 @@ def answer_plan(chat, question, plan):
             f"{plan.role} metric {m}" for m in plan.metrics if m not in supported
         ]
     missing_periods = {}
+    reviewed_editions = {}
     with service._connect() as c:
         columns = {r[0] for r in c.execute("DESCRIBE analytics.deliveries").fetchall()}
         valid_formats = {
@@ -112,7 +113,10 @@ def answer_plan(chat, question, plan):
                     [competition],
                 ).fetchone()[0]:
                     errors.append("unresolved competition " + competition)
-            if requested and (scope.season_start is not None or plan.years or plan.year_from or plan.year_to):
+            reviewed = scorecard_rankings.reviewed_edition(c, plan, scope)
+            if reviewed:
+                reviewed_editions[index] = reviewed
+            if not reviewed and requested and (scope.season_start is not None or plan.years or plan.year_from or plan.year_to):
                 period = UnderstandingPlan(years=plan.years, year_from=plan.year_from, year_to=plan.year_to)
                 period_filter = delivery_filter(period, scope)
                 if scope.season_start is not None and "season" not in columns:
@@ -121,7 +125,7 @@ def answer_plan(chat, question, plan):
                 if not c.execute(f"SELECT 1 FROM analytics.deliveries d WHERE {where} LIMIT 1", params).fetchone():
                     missing_periods[index] = f"The database has no match records for {scope.label} in the requested period."
             if has_phase:
-                where, params = delivery_filter(UnderstandingPlan(), scope).sql()
+                where, params = delivery_filter(UnderstandingPlan(), scope.model_copy(update={"season_start": None})).sql()
                 scoped_formats = {
                     row[0]
                     for row in c.execute(
@@ -367,18 +371,27 @@ def answer_plan(chat, question, plan):
                 if t:
                     tables.append(t)
             elif plan.intent == "ranking" and not (players and plan.dimensions):
-                rows = execution.aggregate(
-                    service,
-                    flt,
-                    plan.role,
-                    ranking=True,
-                    min_balls=minimum if plan.thresholds else plan.min_balls,
-                    metric=plan.metrics[0],
-                    limit=None if plan.all_players else plan.limit,
-                    thresholds=plan.thresholds,
-                    descending=plan.descending,
-                    periods=periods,
-                )
+                sample = minimum if plan.thresholds else plan.min_balls
+                if index in reviewed_editions:
+                    season, matches = reviewed_editions[index]
+                    rows = scorecard_rankings.ranking(service, scope.competition, season, plan, sample)
+                    notes.append(EvidenceNote(
+                        title="Scorecard coverage",
+                        detail=f"This ranking uses batting scorecards from {matches} completed matches in the {season} edition.",
+                    ))
+                else:
+                    rows = execution.aggregate(
+                        service,
+                        flt,
+                        plan.role,
+                        ranking=True,
+                        min_balls=minimum if plan.thresholds else plan.min_balls,
+                        metric=plan.metrics[0],
+                        limit=None if plan.all_players else plan.limit,
+                        thresholds=plan.thresholds,
+                        descending=plan.descending,
+                        periods=periods,
+                    )
                 t = table(
                     "Ranking by "
                     + plan.metrics[0].replace("_", " ")

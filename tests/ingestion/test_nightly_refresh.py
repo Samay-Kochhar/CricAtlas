@@ -221,3 +221,21 @@ def test_reviewed_format_change_keeps_its_own_line_length_records(tmp_path, incl
     else:
         with pytest.raises(refresh.RefreshError, match="lost line and length coverage"):
             refresh._check_retention(candidate, baseline)
+
+
+def test_refresh_requires_all_archive_matches_and_keeps_reviewed_scorecards(tmp_path):
+    baseline, candidate, downloaded = (
+        tmp_path / "baseline.duckdb", tmp_path / "candidate.duckdb", tmp_path / "archive.zip"
+    )
+    make_database(baseline)
+    make_database(candidate)
+    with duckdb.connect(str(baseline)) as conn:
+        conn.execute("CREATE TABLE analytics.reviewed_batting_scorecards AS SELECT 141 AS matches")
+    archive(downloaded, "{}", compression=zipfile.ZIP_STORED)
+    with pytest.raises(refresh.RefreshError, match="lacks 1 matches"):
+        refresh._check_retention(candidate, baseline, downloaded)
+    with duckdb.connect(str(candidate)) as conn:
+        conn.execute("INSERT INTO analytics.matches VALUES ('123', 'cricsheet')")
+    refresh._check_retention(candidate, baseline, downloaded)
+    with duckdb.connect(str(candidate), read_only=True) as conn:
+        assert conn.execute("SELECT matches FROM analytics.reviewed_batting_scorecards").fetchone() == (141,)
