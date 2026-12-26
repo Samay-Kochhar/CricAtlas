@@ -169,6 +169,11 @@ def test_named_domestic_competition_and_year_do_not_need_a_format(chat):
     with duckdb.connect(str(chat.service.db_path)) as conn:
         conn.execute("UPDATE analytics.coverage SET competition = ? WHERE format = 'T20 domestic'", [competition])
         conn.execute("UPDATE analytics.deliveries SET competition = ? WHERE format = 'T20 domestic'", [competition])
+        conn.execute("""
+            CREATE TABLE analytics.matches AS SELECT DISTINCT match_id, competition,
+                CASE WHEN match_id = 'm1' THEN 'Plate Group' ELSE 'Elite Group A' END AS event_stage
+            FROM analytics.deliveries
+        """)
         conn.execute("ALTER TABLE analytics.deliveries ADD COLUMN season VARCHAR")
         conn.execute("UPDATE analytics.deliveries SET season = '2020/21', year = 2021 WHERE match_id = 'm2'")
         conn.execute("UPDATE analytics.deliveries SET season = '2018/19' WHERE match_id = 'm1'")
@@ -216,6 +221,11 @@ def test_complete_scorecards_answer_a_season_without_deliveries(chat, tmp_path):
         conn.execute("""
             INSERT INTO analytics.coverage VALUES ('T20 domestic', 'male', 'Syed Mushtaq Ali Trophy', 1)
         """)
+        conn.execute("""
+            CREATE TABLE analytics.matches AS SELECT DISTINCT match_id, competition,
+                NULL::VARCHAR AS event_stage FROM analytics.deliveries
+        """)
+
     schedule = tmp_path / "schedule.csv"
     scorecards = tmp_path / "scorecards.csv"
     with schedule.open("w") as schedule_file, scorecards.open("w") as scorecard_file:
@@ -224,19 +234,26 @@ def test_complete_scorecards_answer_a_season_without_deliveries(chat, tmp_path):
         schedule_csv.writerow(["id", "date", "result"])
         batting_csv.writerow([
             "competition", "season", "event_id", "match_date", "espn_player_id",
-            "player", "innings", "runs", "balls_faced", "outs", "fours", "sixes", "batted",
+            "player", "innings", "runs", "balls_faced", "outs", "fours", "sixes", "batted", "stage_detail",
         ])
         for match in range(1, 142):
             schedule_csv.writerow([match, "2025-12-01", "Result"])
             batting_csv.writerow(["SMAT", "2025-26", match, "2025-12-01", match,
-                                  f"Player {match}", 1, 25, 16, 1, 3, 0, 1])
+                                  f"Player {match}", 1, 25, 16, 1, 3, 0, 1,
+                                  "Plate Group" if match <= 16 else "Elite, Group A"])
     assert install(path, scorecards, schedule) == 141
     chat = MultiFormatChat(chat.service)
     answer = chat.answer(
         "Give me all the players in the Syed Mushtaq Ali Trophy 2025 who had a strike rate of more than 150, "
         "a batting average of 25, and minimum runs of 25"
     )
-    assert len(answer.query_response.tables[0].rows) == 141
-    assert "141 completed matches" in answer.message
+    assert len(answer.query_response.tables[0].rows) == 125
+    assert "125 completed Elite matches" in answer.message
+    for label, count in (("Elite", 125), ("Plate 1", 16)):
+        answer = chat.answer(
+            f"Give me all the players in the Syed Mushtaq Ali Trophy {label} 2025 "
+            "who had a strike rate of more than 150 and minimum runs of 25"
+        )
+        assert len(answer.query_response.tables[0].rows) == count
     answer = chat.answer("Who scored the most runs in the Syed Mushtaq Ali Trophy 2025 in the powerplay?")
     assert not answer.query_response.tables
