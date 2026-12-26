@@ -125,7 +125,7 @@ def answer_plan(chat, question, plan):
                 if not c.execute(f"SELECT 1 FROM analytics.deliveries d WHERE {where} LIMIT 1", params).fetchone():
                     missing_periods[index] = f"The database has no match records for {scope.label} in the requested period."
             if has_phase:
-                where, params = delivery_filter(UnderstandingPlan(), scope.model_copy(update={"season_start": None})).sql()
+                where, params = delivery_filter(UnderstandingPlan(), scope.model_copy(update={"season_start": None, "division": None})).sql()
                 scoped_formats = {
                     row[0]
                     for row in c.execute(
@@ -374,10 +374,10 @@ def answer_plan(chat, question, plan):
                 sample = minimum if plan.thresholds else plan.min_balls
                 if index in reviewed_editions:
                     season, matches = reviewed_editions[index]
-                    rows = scorecard_rankings.ranking(service, scope.competition, season, plan, sample)
+                    rows = scorecard_rankings.ranking(service, scope, season, plan, sample)
                     notes.append(EvidenceNote(
                         title="Scorecard coverage",
-                        detail=f"This ranking uses batting scorecards from {matches} completed matches in the {season} edition.",
+                        detail=f"This ranking uses batting scorecards from {matches} completed {scope.division} matches in the {season} edition.",
                     ))
                 else:
                     rows = execution.aggregate(

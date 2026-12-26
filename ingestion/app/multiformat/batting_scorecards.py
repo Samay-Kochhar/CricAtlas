@@ -11,7 +11,10 @@ def install(database: Path, scorecards: Path, schedule: Path) -> int:
         conn.execute("""
             CREATE TEMP TABLE season_batting AS
             SELECT DISTINCT 'Syed Mushtaq Ali Trophy' AS competition,
-                '2025/26' AS season, event_id AS match_id, match_date,
+                 '2025/26' AS season, event_id AS match_id, match_date,
+                CASE WHEN stage_detail = 'Plate Group' THEN 'Plate'
+                     WHEN stage_detail LIKE 'Elite,%' OR stage_detail LIKE 'Super League%'
+                         OR stage_detail = 'Final' THEN 'Elite' END AS division,
                 espn_player_id AS player_id, player AS player_name, innings,
                 runs, balls_faced AS balls, outs AS dismissals, fours, sixes
             FROM read_csv_auto(?)
@@ -32,7 +35,7 @@ def install(database: Path, scorecards: Path, schedule: Path) -> int:
         invalid = conn.execute("""
             SELECT count(*) FROM season_batting
             WHERE match_id IS NULL OR match_date IS NULL OR player_id IS NULL
-               OR player_name IS NULL OR innings IS NULL
+               OR player_name IS NULL OR division IS NULL OR innings IS NULL
                OR runs IS NULL OR balls IS NULL OR dismissals IS NULL
                OR fours IS NULL OR sixes IS NULL
                OR least(runs, balls, fours, sixes) < 0 OR dismissals NOT IN (0, 1)
@@ -42,9 +45,10 @@ def install(database: Path, scorecards: Path, schedule: Path) -> int:
                 SELECT match_id, innings, player_id FROM season_batting GROUP BY ALL HAVING count(*) > 1
             )
         """).fetchone()[0]
-        if matches != 141 or difference or invalid or duplicates:
+        plate = conn.execute("SELECT count(DISTINCT match_id) FROM season_batting WHERE division = 'Plate'").fetchone()[0]
+        if matches != 141 or plate != 16 or difference or invalid or duplicates:
             raise ValueError(
-                f"Expected 141 completed matches. Found {matches} matches, {difference} schedule differences, "
+                f"Expected 141 completed matches, including 16 in Plate. Found {matches} matches, {plate} in Plate, {difference} schedule differences, "
                 f"{invalid} invalid rows and {duplicates} conflicting rows."
             )
         conn.execute("BEGIN")
@@ -53,6 +57,7 @@ def install(database: Path, scorecards: Path, schedule: Path) -> int:
                 CREATE TABLE IF NOT EXISTS analytics.reviewed_batting_scorecards AS
                 SELECT * FROM season_batting WHERE FALSE
             """)
+            conn.execute("ALTER TABLE analytics.reviewed_batting_scorecards ADD COLUMN IF NOT EXISTS division VARCHAR")
             conn.execute("""
                 DELETE FROM analytics.reviewed_batting_scorecards
                 WHERE competition = 'Syed Mushtaq Ali Trophy' AND season = '2025/26'

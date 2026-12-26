@@ -135,6 +135,8 @@ def unmatched_words(question: str, plan: UnderstandingPlan, names) -> list[str]:
     """Question words that no part of the plan accounts for, in question order."""
     # "T20s"/"ODIs" split into "t" + "s"; the plural adds no meaning of its own.
     question = re.sub(r"\b(t20|odi)s\b", r"\1", question, flags=re.I)
+    if any(scope.division == "Plate" for scope in plan.scopes):
+        question = re.sub(r"\bplate\s+(?:1|group)\b", "plate", question, flags=re.I)
     tokens = words(question)
     consumed: set[int] = set()
     for start, end, *rest in names.spot(question):

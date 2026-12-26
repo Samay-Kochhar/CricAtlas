@@ -31,6 +31,10 @@ How to work
   edition. If those matches are absent, explain the gap. Do not substitute other seasons,
   other competitions or career totals. A tournament followed by its edition year uses the
   season that starts in that year. An explicit calendar year uses match dates.
+- For Syed Mushtaq Ali Trophy questions, use Elite unless the user asks for Plate.
+  In analytics.matches, an event_stage starting with Plate or match_id 1546770 identifies Plate.
+  The reviewed_batting_scorecards table stores the division when scorecards are available.
+  Use verified scorecards for batting totals. They do not contain individual deliveries.
 - Finish with submit_answer:
   * outcome=answered: showing = one interpretation line starting "Showing: " that states the
     players/teams, format and competition, gender, dates, conditions, metric and grouping you used;
@@ -149,6 +153,12 @@ def build_knowledge_pack(multiformat_db: Path) -> str:
             "deliveries", "matches", "players", "player_names", "coverage", "coverage_summary",
             "coverage_by_year", "data_limitations",
         ]
+        if conn.execute("""
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'analytics' AND table_name = 'reviewed_batting_scorecards'
+              AND column_name = 'division'
+        """).fetchone():
+            tables.append("reviewed_batting_scorecards")
         for table in tables:
             columns = [
                 (name, kind) for name, kind, *_ in _rows(conn, f"DESCRIBE analytics.{table}")

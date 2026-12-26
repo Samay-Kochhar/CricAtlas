@@ -15,6 +15,7 @@ class ScopePlan(BaseModel):
     excluded_competitions: list[str] = Field(default_factory=list)
     gender: Literal["male", "female"] | None = None
     season_start: int | None = None
+    division: Literal["Elite", "Plate"] | None = None
 
 
 class MetricThreshold(BaseModel):

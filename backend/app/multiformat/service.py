@@ -74,6 +74,7 @@ class DeliveryFilter:
     role: str = "batting"
     batter_hand: str | None = None
     season_start: int | None = None
+    division: Literal["Elite", "Plate"] | None = None
 
     def sql(self) -> tuple[str, list[Any]]:
         clauses, params = [], []
@@ -93,6 +94,14 @@ class DeliveryFilter:
         if self.formats:
             clauses.append("d.format IN (" + ", ".join("?" for _ in self.formats) + ")")
             params.extend(self.formats)
+        if self.division is not None:
+            operator = "IN" if self.division == "Plate" else "NOT IN"
+            # Cricsheet leaves the 2026/27 Plate final's stage empty.
+            clauses.append(
+                f"d.match_id {operator} (SELECT match_id FROM analytics.matches "
+                "WHERE competition = 'Syed Mushtaq Ali Trophy' "
+                "AND (event_stage ILIKE 'Plate%' OR match_id = '1546770'))"
+            )
         if self.season_start is not None:
             clauses.append("coalesce(try_cast(regexp_extract(d.season, '^([0-9]{4})', 1) AS INTEGER), d.year) = ?")
             params.append(self.season_start)

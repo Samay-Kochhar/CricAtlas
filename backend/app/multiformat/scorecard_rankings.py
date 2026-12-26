@@ -20,27 +20,28 @@ def reviewed_edition(conn, plan, scope):
     ):
         return None
     if not conn.execute("""
-        SELECT 1 FROM information_schema.tables
+        SELECT 1 FROM information_schema.columns
         WHERE table_schema = 'analytics' AND table_name = 'reviewed_batting_scorecards'
+          AND column_name = 'division'
     """).fetchone():
         return None
     return conn.execute("""
         SELECT season, count(DISTINCT match_id) AS matches
         FROM analytics.reviewed_batting_scorecards
-        WHERE competition = ? AND starts_with(season, ?)
+        WHERE competition = ? AND starts_with(season, ?) AND division = ?
         GROUP BY season
-    """, [scope.competition, str(scope.season_start)]).fetchone()
+    """, [scope.competition, str(scope.season_start), scope.division]).fetchone()
 
 
-def ranking(service, competition, season, plan, minimum):
+def ranking(service, scope, season, plan, minimum):
     with service._connect() as conn:
         rows = _rows(conn, """
             SELECT player_id, min(player_name) AS name, count(DISTINCT match_id) AS matches,
                 sum(balls) AS balls, sum(runs) AS runs, sum(dismissals) AS dismissals,
                 sum(fours) AS fours, sum(sixes) AS sixes
             FROM analytics.reviewed_batting_scorecards
-            WHERE competition = ? AND season = ? GROUP BY player_id
-        """, [competition, season])
+            WHERE competition = ? AND season = ? AND division = ? GROUP BY player_id
+        """, [scope.competition, season, scope.division])
     rows = [_batting_rates(row) for row in rows]
     for row in rows:
         row.pop("dot_ball_pct")

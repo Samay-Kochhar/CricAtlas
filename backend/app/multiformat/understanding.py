@@ -687,6 +687,9 @@ class DeterministicPlanner:
             p.thresholds = [threshold for _, threshold in explicit_thresholds]
             p.all_players = bool(ALL_PLAYERS.search(q))
         years = [int(y) for y in re.findall(r"\b(?:19|20)\d{2}\b", q)]
+        for scope in p.scopes:
+            if scope.competition == "Syed Mushtaq Ali Trophy":
+                scope.division = "Plate" if re.search(r"\bplate(?:\s+(?:group|1))?\b", q) else "Elite"
         # A year next to a named tournament identifies its edition. A year
         # after "in" or a range introduced by "between" refers to match dates.
         if len(set(years)) == 1 and len(p.scopes) == 1 and p.scopes[0].competition:
@@ -698,9 +701,15 @@ class DeterministicPlanner:
                 if re.fullmatch(re.escape(scope.competition.lower()).replace("%", ".*"), row["competition"].lower()):
                     names.append(match[0])
             name = "(?:" + "|".join(re.escape(name.lower().replace("’", "'")) for name in names) + ")"
-            if re.search(rf"(?<!\w)(?:{name}\s+(?:season\s+)?{years[0]}|{years[0]}\s+{name})(?!\w)", q):
+            division = r"(?:(?:elite|plate)(?:\s+(?:group|1))?\s+)?" if scope.division else ""
+            if re.search(
+                rf"(?<!\w)(?:{name}\s+{division}(?:season\s+)?{years[0]}|{years[0]}\s+{name})(?!\w)", q
+            ):
                 scope.season_start = years[0]
                 years = []
+        for scope in p.scopes:
+            if scope.division:
+                scope.label += " " + scope.division
         if years:
             if re.search(r"since|from|after", q) and len(years) == 1:
                 p.year_from = years[0] + int(bool(re.search(r"after", q)))
@@ -951,6 +960,7 @@ def delivery_filter(plan, scope):
         gender=scope.gender,
         years=tuple(plan.years),
         season_start=scope.season_start,
+        division=scope.division,
         year_from=plan.year_from,
         year_to=plan.year_to,
         phase=plan.phase,
