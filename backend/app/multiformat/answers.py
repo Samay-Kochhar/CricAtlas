@@ -392,8 +392,11 @@ def answer_plan(chat, question, plan):
                         descending=plan.descending,
                         periods=periods,
                     )
+                conditions = ", ".join(
+                    f"{c.metric.replace('_', ' ')} {c.operator} {c.value:g}" for c in plan.thresholds
+                )
                 t = table(
-                    "Ranking by "
+                    (f"Players with {conditions} ({len(rows)}), sorted by " if plan.thresholds else "Ranking by ")
                     + plan.metrics[0].replace("_", " ")
                     + " — "
                     + scope.label

@@ -257,3 +257,29 @@ def test_complete_scorecards_answer_a_season_without_deliveries(chat, tmp_path):
         assert len(answer.query_response.tables[0].rows) == count
     answer = chat.answer("Who scored the most runs in the Syed Mushtaq Ali Trophy 2025 in the powerplay?")
     assert not answer.query_response.tables
+    # A filter question lists every player who passes, even without the word "all".
+    answer = chat.answer(
+        "give me the list of players with strike rate more than 150, batting average more than 20 "
+        "and minimum of 25 runs in Syed Mushtaq ali trophy 2025"
+    )
+    table = answer.query_response.tables[0]
+    assert len(table.rows) == 125
+    assert table.title.startswith("Players with strike rate > 150, average > 20, runs >= 25 (125)")
+    answer = chat.answer(
+        "top 5 players in Syed Mushtaq Ali Trophy 2025 with strike rate above 150 and min 25 runs"
+    )
+    assert len(answer.query_response.tables[0].rows) == 5
+
+
+@pytest.mark.parametrize(("question", "metric", "operator"), [
+    ("a batting average of 25", "average", ">="),
+    ("strike rate 150", "strike_rate", ">="),
+    ("an economy of 7", "economy", "<="),
+    ("average exactly 25", "average", "="),
+    ("min 150 runs", "runs", ">="),
+])
+def test_a_bare_threshold_is_a_limit_not_an_exact_rate(question, metric, operator):
+    from backend.app.multiformat.understanding import metric_thresholds
+
+    (_, threshold), = metric_thresholds(question, "batting")
+    assert (threshold.metric, threshold.operator) == (metric, operator)
