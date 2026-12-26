@@ -83,6 +83,37 @@ def matches_threshold(row, role, threshold):
         value = row[metric]
     return _OPERATORS[threshold.operator](value, Fraction(str(threshold.value)))
 
+def rank_rows(rows, role, min_balls, metric, limit, descending, thresholds, periods=(), period_key=None):
+    if period_key is None:
+        period_key = lambda row: ()
+    rows = [
+        r for r in rows if r["balls"] >= min_balls and r.get(metric) is not None
+        and all(matches_threshold(r, role, threshold) for threshold in thresholds)
+    ]
+    desc = (
+        descending
+        if descending is not None
+        else not (
+            metric in {"average", "strike_rate", "economy"} and role == "bowling"
+        )
+    )
+    rows.sort(
+        key=lambda r: (
+            period_key(r), -r[metric] if desc else r[metric], r["name"], r["player_id"]
+        )
+    )
+    if limit is None or not periods:
+        return rows[:limit]
+    counts = {}
+    ranked = []
+    for row in rows:
+        key = period_key(row)
+        if counts.get(key, 0) < limit:
+            ranked.append(row)
+            counts[key] = counts.get(key, 0) + 1
+    return ranked
+
+
 def aggregate(
     service,
     flt,
@@ -166,32 +197,8 @@ def aggregate(
         )
 
     if ranking:
-        rows = [
-            r for r in rows if r["balls"] >= min_balls and r.get(metric) is not None
-            and all(matches_threshold(r, role, threshold) for threshold in thresholds)
-        ]
-        desc = (
-            descending
-            if descending is not None
-            else not (
-                metric in {"average", "strike_rate", "economy"} and role == "bowling"
-            )
-        )
-        rows.sort(
-            key=lambda r: (
-                period_key(r), -r[metric] if desc else r[metric], r["name"], r["player_id"]
-            )
-        )
-        if limit is None or not periods:
-            return rows[:limit]
-        counts = {}
-        ranked = []
-        for row in rows:
-            key = period_key(row)
-            if counts.get(key, 0) < limit:
-                ranked.append(row)
-                counts[key] = counts.get(key, 0) + 1
-        return ranked
+        return rank_rows(rows, role, min_balls, metric, limit, descending, thresholds, periods, period_key)
+
     elif periods:
         rows.sort(key=period_key)
     else:

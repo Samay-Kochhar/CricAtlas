@@ -173,12 +173,12 @@ def _build(data: Path, scratch: Path) -> None:
         raise RefreshError("The existing cricket build or its validation checks failed." + detail)
 
 
-def _check_retention(candidate: Path, baseline: Path) -> None:
+def _check_retention(candidate: Path, baseline: Path, archive: Path | None = None) -> None:
     """Catch missing history and enrichment even if a partial build is internally valid."""
     import duckdb
 
     old_path = str(baseline).replace("'", "''")
-    with duckdb.connect(str(candidate), read_only=True) as conn:
+    with duckdb.connect(str(candidate), read_only=archive is None) as conn:
         conn.execute(f"ATTACH '{old_path}' AS previous (READ_ONLY)")
         removed = conn.execute(
             """
@@ -224,6 +224,26 @@ def _check_retention(candidate: Path, baseline: Path) -> None:
         ).fetchone()[0]
         if missing:
             raise RefreshError(f"The candidate lost line and length coverage in {missing:,} historical groups.")
+
+
+        if archive is not None:
+            with zipfile.ZipFile(archive) as source:
+                expected = {Path(name).stem for name in source.namelist() if name.endswith(".json")}
+            retained = {row[0] for row in conn.execute(
+                "SELECT DISTINCT match_id FROM analytics.matches WHERE score_source = 'cricsheet'"
+            ).fetchall()}
+            missing = expected - retained
+            if missing:
+                raise RefreshError(f"The candidate lacks {len(missing):,} matches from the Cricsheet archive.")
+            if conn.execute("""
+                SELECT 1 FROM information_schema.tables
+                WHERE table_catalog = 'previous' AND table_schema = 'analytics'
+                  AND table_name = 'reviewed_batting_scorecards'
+            """).fetchone():
+                conn.execute("""
+                    CREATE TABLE analytics.reviewed_batting_scorecards AS
+                    SELECT * FROM previous.analytics.reviewed_batting_scorecards
+                """)
 
 
 def _current_version(pointer: Path, current: dict) -> Path:
@@ -288,7 +308,7 @@ def _refresh(args, scratch: Path) -> None:
             return
         _build(data, scratch)
         candidate = data / DATABASE
-        _check_retention(candidate, baseline)
+        _check_retention(candidate, baseline, data / "sources" / "cricsheet" / "all_json.zip")
         if args.keep_local:
             _publish(candidate, current, public, fingerprint)
             print("The validated cricket version is current in the private output directory.")

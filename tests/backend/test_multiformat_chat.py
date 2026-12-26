@@ -202,3 +202,41 @@ def test_named_domestic_competition_and_year_do_not_need_a_format(chat):
     )
     assert not strict_boundary.query_response.tables
     assert "no players meet" in strict_boundary.message.lower()
+
+
+def test_complete_scorecards_answer_a_season_without_deliveries(chat, tmp_path):
+    import csv
+
+    import duckdb
+
+    from ingestion.app.multiformat.batting_scorecards import install
+
+    path = chat.service.db_path
+    with duckdb.connect(str(path)) as conn:
+        conn.execute("""
+            INSERT INTO analytics.coverage VALUES ('T20 domestic', 'male', 'Syed Mushtaq Ali Trophy', 1)
+        """)
+    schedule = tmp_path / "schedule.csv"
+    scorecards = tmp_path / "scorecards.csv"
+    with schedule.open("w") as schedule_file, scorecards.open("w") as scorecard_file:
+        schedule_csv = csv.writer(schedule_file)
+        batting_csv = csv.writer(scorecard_file)
+        schedule_csv.writerow(["id", "date", "result"])
+        batting_csv.writerow([
+            "competition", "season", "event_id", "match_date", "espn_player_id",
+            "player", "innings", "runs", "balls_faced", "outs", "fours", "sixes", "batted",
+        ])
+        for match in range(1, 142):
+            schedule_csv.writerow([match, "2025-12-01", "Result"])
+            batting_csv.writerow(["SMAT", "2025-26", match, "2025-12-01", match,
+                                  f"Player {match}", 1, 25, 16, 1, 3, 0, 1])
+    assert install(path, scorecards, schedule) == 141
+    chat = MultiFormatChat(chat.service)
+    answer = chat.answer(
+        "Give me all the players in the Syed Mushtaq Ali Trophy 2025 who had a strike rate of more than 150, "
+        "a batting average of 25, and minimum runs of 25"
+    )
+    assert len(answer.query_response.tables[0].rows) == 141
+    assert "141 completed matches" in answer.message
+    answer = chat.answer("Who scored the most runs in the Syed Mushtaq Ali Trophy 2025 in the powerplay?")
+    assert not answer.query_response.tables
